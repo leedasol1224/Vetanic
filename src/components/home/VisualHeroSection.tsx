@@ -27,7 +27,7 @@ export const VisualHeroSection: React.FC = () => {
               className="w-full h-full object-cover object-[center_22%] sm:object-[center_28%] md:object-[68%_30%] lg:object-[74%_35%]"
             />
             {/* Clean editorial gradient scrim for crisp text legibility on desktop and mobile */}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#1A1817]/92 via-[#1A1817]/60 to-[#1A1817]/20 sm:bg-gradient-to-r sm:from-[#1A1817]/90 sm:via-[#1A1817]/58 sm:to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#1A1817]/90 via-[#1A1817]/75 to-[#1A1817]/45 sm:bg-gradient-to-r sm:from-[#1A1817]/90 sm:via-[#1A1817]/70 sm:to-[#1A1817]/15" />
           </div>
 
           {/* Main Hero Content */}
@@ -82,7 +82,7 @@ export const VisualHeroSection: React.FC = () => {
                   </Link>
                   <Link
                     to="/products#year-end-bundles"
-                    className="inline-flex items-center justify-center gap-2 bg-white/12 hover:bg-white/22 backdrop-blur-sm text-white font-semibold text-sm px-7 py-4 rounded-full border border-white/40 transition-all duration-300 active:scale-[0.98]"
+                    className="inline-flex items-center justify-center gap-2 bg-[#1A1817]/50 hover:bg-[#1A1817]/70 backdrop-blur-sm text-white font-semibold text-sm px-7 py-4 rounded-full border border-white/60 transition-all duration-300 active:scale-[0.98]"
                   >
                     <Gift className="w-4 h-4 text-[#F6DEC0]" />
                     <span>Explore Special Bundles</span>
