@@ -12,6 +12,7 @@ import { InstagramIcon } from '../components/common/Icons';
 import { lookupGuestOrder, isGuestSessionVerified, CustomerOrderView, sanitizeToCustomerOrder } from '../lib/guestOrderLookup';
 import { CUSTOMER_STATUS_STAGES } from '../lib/orderStatus';
 import { PRODUCTS } from '../data/products';
+import { getSpecialBundleById } from '../lib/pricing';
 import { brandAssets } from '../data/brandAssets';
 import { getOrderById } from '../lib/storage';
 import { fetchOrderByIdFromDb } from '../lib/supabase';
@@ -287,50 +288,104 @@ export const MyOrdersPage: React.FC = () => {
               </h2>
 
               <div className="divide-y divide-[#DED7CE]/70">
-                {orderData.items.map((item, idx) => (
-                  <div key={idx} className="py-4 first:pt-0 last:pb-0 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <img
-                        src={getProductImage(item.productId)}
-                        alt={item.productName}
-                        className="w-14 h-14 object-contain rounded-xl bg-[#FAF7F2] border border-[#DED7CE] p-1 flex-shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <h4 className="text-xs sm:text-sm font-bold text-charcoal truncate">
-                          {item.productName}
-                        </h4>
-                        <div className="text-[11px] text-charcoal-muted mt-0.5">
-                          {item.packageSize} • Unit Price: SGD {item.unitPrice.toFixed(2)}
+                {orderData.items.map((item, idx) => {
+                  const snap = orderData.pricing?.lineItems?.find((l) => l.productId === item.productId);
+                  const bundleDef = getSpecialBundleById(item.productId);
+                  const components =
+                    snap?.components && snap.components.length > 0
+                      ? snap.components.map((c) => ({
+                          productId: c.productId,
+                          productName: c.productName,
+                          qty: c.totalQuantity || c.quantityPerBundle * item.quantity,
+                        }))
+                      : bundleDef
+                        ? bundleDef.components.map((c) => ({
+                            productId: c.productId,
+                            productName: c.productName,
+                            qty: c.quantity * item.quantity,
+                          }))
+                        : [];
+                  const lineTotal =
+                    typeof snap?.lineTotal === 'number'
+                      ? snap.lineTotal
+                      : item.unitPrice * item.quantity;
+
+                  return (
+                    <div key={idx} className="py-4 first:pt-0 last:pb-0 flex items-start justify-between gap-4">
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        {bundleDef ? (
+                          <div className="w-14 h-14 rounded-xl bg-[#FAF7F2] border border-[#DED7CE] p-1 flex items-center justify-center gap-0.5 flex-shrink-0">
+                            {bundleDef.components.map((c) => (
+                              <img
+                                key={c.productId}
+                                src={c.imageUrl}
+                                alt={c.productName}
+                                className="w-6 h-10 object-contain"
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <img
+                            src={getProductImage(item.productId)}
+                            alt={item.productName}
+                            className="w-14 h-14 object-contain rounded-xl bg-[#FAF7F2] border border-[#DED7CE] p-1 flex-shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <h4 className="text-xs sm:text-sm font-bold text-charcoal truncate">
+                            {item.productName}
+                          </h4>
+                          <div className="text-[11px] text-charcoal-muted mt-0.5">
+                            {item.packageSize}
+                          </div>
+                          {components.length > 0 && (
+                            <div className="text-[11px] text-charcoal-muted mt-1 space-y-0.5">
+                              {components.map((c) => (
+                                <div key={c.productId}>
+                                  - {c.productName} × {c.qty}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="text-right flex-shrink-0">
+                        <div className="text-xs text-charcoal-muted">
+                          Qty: <strong className="text-charcoal">{item.quantity}</strong>
+                        </div>
+                        <div className="text-sm font-bold text-charcoal font-serif mt-0.5">
+                          S${lineTotal.toFixed(2)}
                         </div>
                       </div>
                     </div>
-
-                    <div className="text-right flex-shrink-0">
-                      <div className="text-xs text-charcoal-muted">
-                        Qty: <strong className="text-charcoal">{item.quantity}</strong>
-                      </div>
-                      <div className="text-sm font-bold text-charcoal font-serif mt-0.5">
-                        SGD {(item.unitPrice * item.quantity).toFixed(2)}
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Financial & Delivery Summary */}
               {orderData.pricing && (
                 <div className="pt-6 border-t border-[#DED7CE] space-y-2.5 text-xs text-charcoal">
                   <div className="flex justify-between">
-                    <span className="text-charcoal-muted">Subtotal (Regular):</span>
-                    <span>SGD {orderData.pricing.subtotal.toFixed(2)}</span>
+                    <span className="text-charcoal-muted">Regular Product Total:</span>
+                    <span>
+                      S${(orderData.pricing.regularSubtotal ?? orderData.pricing.subtotal).toFixed(2)}
+                    </span>
                   </div>
 
-                  {orderData.pricing.bundleDiscount > 0 && (
+                  {(orderData.pricing.totalSavings ?? orderData.pricing.bundleDiscount) > 0 && (
                     <div className="flex justify-between text-brand-600 font-semibold">
-                      <span>Mix & Match Savings:</span>
-                      <span>- SGD {orderData.pricing.bundleDiscount.toFixed(2)}</span>
+                      <span>Promotional Savings:</span>
+                      <span>
+                        - S${(orderData.pricing.totalSavings ?? orderData.pricing.bundleDiscount).toFixed(2)}
+                      </span>
                     </div>
                   )}
+
+                  <div className="flex justify-between font-medium">
+                    <span className="text-charcoal-muted">Product Subtotal:</span>
+                    <span>S${orderData.pricing.productTotal.toFixed(2)}</span>
+                  </div>
 
                   <div className="flex justify-between">
                     <span className="text-charcoal-muted">Delivery Method:</span>
@@ -340,13 +395,13 @@ export const MyOrdersPage: React.FC = () => {
                   <div className="flex justify-between">
                     <span className="text-charcoal-muted">Delivery Fee:</span>
                     <span>
-                      {orderData.pricing.deliveryFee === 0 ? 'FREE' : `SGD ${orderData.pricing.deliveryFee.toFixed(2)}`}
+                      {orderData.pricing.deliveryFee === 0 ? 'FREE' : `S$${orderData.pricing.deliveryFee.toFixed(2)}`}
                     </span>
                   </div>
 
                   <div className="flex justify-between font-serif font-bold text-base pt-3 border-t border-[#DED7CE] text-charcoal">
-                    <span>Estimated Total:</span>
-                    <span className="text-brand-600">SGD {orderData.pricing.estimatedTotal.toFixed(2)}</span>
+                    <span>Final Total:</span>
+                    <span className="text-brand-600">S${orderData.pricing.estimatedTotal.toFixed(2)}</span>
                   </div>
                 </div>
               )}

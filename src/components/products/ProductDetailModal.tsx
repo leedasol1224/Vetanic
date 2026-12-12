@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { X, Plus, Minus, Check, Package, MapPin, ShieldAlert, Sparkles, Tag, ExternalLink } from 'lucide-react';
 import { useOrder } from '../../context/OrderContext';
 import { PetBadge } from '../common/Badge';
-import { getProductPricing } from '../../lib/pricing';
-import { ACTIVE_LAUNCH_PROMOTION } from '../../config/promotions';
+import { getProductPricing, getCartLineTotal } from '../../lib/pricing';
+import { YEAR_END_2026_CAMPAIGN } from '../../config/promotions';
 
 export const ProductDetailModal: React.FC = () => {
   const { 
@@ -14,6 +14,7 @@ export const ProductDetailModal: React.FC = () => {
     isItemInOrder, 
     getItemQuantity,
     getProductStock,
+    getRemainingStock,
     isMaxStockReached,
     getStockLimitMessage
   } = useOrder();
@@ -41,15 +42,15 @@ export const ProductDetailModal: React.FC = () => {
   const inStock = stock > 0 && product.isAvailable !== false;
   const inOrder = isItemInOrder(product.id);
   const currentInOrderQty = getItemQuantity(product.id);
-  const remainingStock = Math.max(0, stock - currentInOrderQty);
+  const remainingStock = getRemainingStock(product.id);
   const isMaxReached = isMaxStockReached(product.id);
   const stockLimitMessage = getStockLimitMessage(product.id);
   const pricing = getProductPricing(product);
 
-  const isModalPlusDisabled = quantity + currentInOrderQty >= stock;
+  const isModalPlusDisabled = quantity >= remainingStock;
 
   const handleIncrement = () => {
-    if (quantity + currentInOrderQty < stock) {
+    if (quantity < remainingStock) {
       setQuantity((prev) => prev + 1);
     }
   };
@@ -61,7 +62,7 @@ export const ProductDetailModal: React.FC = () => {
     closeProductModal();
   };
 
-  const estimatedLineSubtotal = (pricing.activePrice * quantity).toFixed(2);
+  const estimatedLineSubtotal = getCartLineTotal(product, quantity).lineTotal.toFixed(2);
   const precautionsList = Array.isArray(product.details.precautions)
     ? product.details.precautions
     : [product.details.precautions];
@@ -154,25 +155,28 @@ export const ProductDetailModal: React.FC = () => {
               ) : (
                 <div className="p-3.5 bg-[#FAF7F2] rounded-2xl border border-[#DED7CE] mb-3 space-y-1.5">
                   <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="text-2xl font-heading font-bold text-charcoal">
-                      SGD {pricing.activePrice.toFixed(2)}
+                    <span className={`text-2xl font-heading font-bold ${pricing.isPromo ? 'text-[#BE3A34]' : 'text-charcoal'}`}>
+                      S${pricing.activePrice.toFixed(2)}
                     </span>
                     {pricing.isPromo && (
-                      <span className="text-xs text-charcoal-muted line-through">
-                        SGD {pricing.regularPrice.toFixed(2)}
-                      </span>
-                    )}
-                    {pricing.isPromo && (
-                      <span className="text-[10px] font-bold text-brand-600 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200">
-                        {ACTIVE_LAUNCH_PROMOTION.badgeText}
-                      </span>
+                      <>
+                        <span className="text-xs text-charcoal-muted line-through">
+                          S${pricing.regularPrice.toFixed(2)}
+                        </span>
+                        <span className="text-[10px] font-bold text-white bg-[#BE3A34] px-2 py-0.5 rounded-md">
+                          {pricing.discountPercent}% OFF
+                        </span>
+                        <span className="text-[10px] font-bold text-brand-600 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200">
+                          {YEAR_END_2026_CAMPAIGN.badgeText}
+                        </span>
+                      </>
                     )}
                   </div>
 
-                  {product.bundleOfferText && (
-                    <div className="text-xs font-medium text-charcoal flex items-center gap-1.5 pt-1.5 border-t border-[#DED7CE]/60">
-                      <Tag className="w-3.5 h-3.5 text-brand-600 flex-shrink-0" />
-                      <span>{product.bundleOfferText}</span>
+                  {pricing.isPromo && pricing.bundleOfferText && (
+                    <div className="text-xs font-semibold text-[#BE3A34] flex items-center gap-1.5 pt-1.5 border-t border-[#DED7CE]/60">
+                      <Tag className="w-3.5 h-3.5 text-[#BE3A34] flex-shrink-0" />
+                      <span>{pricing.bundleOfferText}</span>
                     </div>
                   )}
                 </div>

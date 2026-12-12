@@ -14,6 +14,7 @@ import { fetchOrderByIdFromDb, updateOrderStatusInDb, updateOrderInternalNotesIn
 import { getOrderById } from '../../lib/storage';
 import { OrderRecord, OrderStatus } from '../../types/order';
 import { PRODUCTS } from '../../data/products';
+import { getSpecialBundleById } from '../../lib/pricing';
 import { CustomerResponseSection } from '../../components/admin/CustomerResponseSection';
 
 const ORDER_STATUS_OPTIONS: OrderStatus[] = [
@@ -141,13 +142,18 @@ export const AdminOrderDetailPage: React.FC = () => {
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-2xl font-serif font-bold text-[#222222] tracking-tight">
                 Order {order.orderReference}
               </h1>
               <span className="text-xs font-mono bg-[#FAF7F2] text-[#6F6A65] px-2 py-0.5 rounded-md border border-[#DED7CE]">
                 {order.customer.customerType === 'new' ? 'New Customer' : 'Existing Customer'}
               </span>
+              {order.pricing?.campaignId && (
+                <span className="text-[11px] font-bold bg-[#BE3A34]/10 text-[#BE3A34] px-2.5 py-0.5 rounded-full border border-[#BE3A34]/20">
+                  Campaign: {order.pricing.campaignId}
+                </span>
+              )}
             </div>
             <p className="text-xs text-[#6F6A65] mt-0.5">
               Submitted on{' '}
@@ -217,57 +223,149 @@ export const AdminOrderDetailPage: React.FC = () => {
             </h2>
 
             <div className="space-y-3">
-              {order.items.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#FAF7F2] border border-[#DED7CE]/80"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <img
-                      src={getProductImage(item.productId)}
-                      alt={item.productName}
-                      className="w-14 h-14 object-contain rounded-xl bg-white border border-[#DED7CE] p-1 flex-shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h4 className="text-xs sm:text-sm font-bold text-[#222222] truncate">
-                        {item.productName}
-                      </h4>
-                      <div className="text-[11px] text-[#6F6A65]">
-                        {item.packageSize} • Unit Price: SGD {item.unitPrice.toFixed(2)}
+              {order.items.map((item, idx) => {
+                const snap = order.pricing?.lineItems?.find((l) => l.productId === item.productId);
+                const bundleDef = getSpecialBundleById(item.productId);
+                const components =
+                  snap?.components && snap.components.length > 0
+                    ? snap.components.map((c) => ({
+                        productId: c.productId,
+                        productName: c.productName,
+                        qty: c.totalQuantity || c.quantityPerBundle * item.quantity,
+                      }))
+                    : bundleDef
+                      ? bundleDef.components.map((c) => ({
+                          productId: c.productId,
+                          productName: c.productName,
+                          qty: c.quantity * item.quantity,
+                        }))
+                      : [];
+                const lineTotal =
+                  typeof snap?.lineTotal === 'number'
+                    ? snap.lineTotal
+                    : item.unitPrice * item.quantity;
+
+                return (
+                  <div
+                    key={idx}
+                    className="flex items-start justify-between gap-4 p-4 rounded-2xl bg-[#FAF7F2] border border-[#DED7CE]/80"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      {bundleDef ? (
+                        <div className="w-14 h-14 rounded-xl bg-white border border-[#DED7CE] p-1 flex items-center justify-center gap-0.5 flex-shrink-0">
+                          {bundleDef.components.map((c) => (
+                            <img
+                              key={c.productId}
+                              src={c.imageUrl}
+                              alt={c.productName}
+                              className="w-6 h-10 object-contain"
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <img
+                          src={getProductImage(item.productId)}
+                          alt={item.productName}
+                          className="w-14 h-14 object-contain rounded-xl bg-white border border-[#DED7CE] p-1 flex-shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-xs sm:text-sm font-bold text-[#222222] truncate">
+                            {item.productName}
+                          </h4>
+                          {(snap?.isBundle || bundleDef) && (
+                            <span className="text-[10px] font-bold bg-[#BE3A34]/10 text-[#BE3A34] px-2 py-0.5 rounded-full">
+                              Special Bundle
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#6F6A65] mt-0.5">
+                          {item.packageSize} • Applied Unit: S${item.unitPrice.toFixed(2)}
+                          {snap?.regularUnitPrice && snap.regularUnitPrice > snap.promoUnitPrice && (
+                            <span className="ml-1.5 line-through text-[#958E87]">
+                              Reg S${snap.regularUnitPrice.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
+                        {components.length > 0 && (
+                          <div className="mt-1.5 space-y-0.5 text-[11px] text-[#222222] bg-white/80 rounded-lg px-2.5 py-1.5 border border-[#DED7CE]/70">
+                            <span className="text-[10px] uppercase font-bold text-[#6F6A65] block">
+                              Bundle Components (deducted from stock on Paid):
+                            </span>
+                            {components.map((c) => (
+                              <div key={c.productId}>
+                                - {c.productName} × {c.qty}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
-                  </div>
 
-                  <div className="text-right flex-shrink-0">
-                    <div className="text-xs text-[#6F6A65] font-medium">
-                      Qty: <strong className="text-[#222222] font-bold">{item.quantity}</strong>
-                    </div>
-                    <div className="text-sm font-serif font-bold text-[#222222] mt-0.5">
-                      SGD {(item.unitPrice * item.quantity).toFixed(2)}
+                    <div className="text-right flex-shrink-0">
+                      <div className="text-xs text-[#6F6A65] font-medium">
+                        Qty: <strong className="text-[#222222] font-bold">{item.quantity}</strong>
+                      </div>
+                      <div className="text-sm font-serif font-bold text-[#222222] mt-0.5">
+                        S${lineTotal.toFixed(2)}
+                      </div>
+                      {snap && snap.lineSavings > 0 && (
+                        <div className="text-[10px] text-[#BE3A34] font-semibold">
+                          Saved S${snap.lineSavings.toFixed(2)}
+                        </div>
+                      )}
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
-            {/* Pricing Financial Summary */}
+            {/* Pricing Financial Summary (Immutable Order Snapshot) */}
             {order.pricing && (
               <div className="mt-6 pt-5 border-t border-[#DED7CE] space-y-2 text-xs text-[#222222]">
-                <div className="flex justify-between">
-                  <span className="text-[#6F6A65]">Subtotal (regular):</span>
-                  <span>SGD {order.pricing.subtotal.toFixed(2)}</span>
-                </div>
-
-                {order.pricing.bundleDiscount > 0 && (
-                  <div className="flex justify-between text-[#9E2328] font-semibold">
-                    <span>Mix & Match Bundle Savings:</span>
-                    <span>- SGD {order.pricing.bundleDiscount.toFixed(2)}</span>
+                {order.pricing.campaignName && (
+                  <div className="flex justify-between text-[#BE3A34] font-semibold pb-1">
+                    <span>Applied Campaign:</span>
+                    <span>
+                      {order.pricing.campaignName} ({order.pricing.campaignId})
+                    </span>
                   </div>
                 )}
 
                 <div className="flex justify-between">
-                  <span className="text-[#6F6A65]">Product Total:</span>
-                  <span className="font-semibold">SGD {order.pricing.productTotal.toFixed(2)}</span>
+                  <span className="text-[#6F6A65]">Regular Product Total:</span>
+                  <span>
+                    S${(order.pricing.regularSubtotal ?? order.pricing.subtotal).toFixed(2)}
+                  </span>
+                </div>
+
+                {(order.pricing.volumeDiscount ?? 0) > 0 && (
+                  <div className="flex justify-between text-[#9E2328] font-medium">
+                    <span>Volume Discount:</span>
+                    <span>- S${order.pricing.volumeDiscount!.toFixed(2)}</span>
+                  </div>
+                )}
+
+                {(order.pricing.specialBundleDiscount ?? 0) > 0 && (
+                  <div className="flex justify-between text-[#9E2328] font-medium">
+                    <span>Special Bundle Discount:</span>
+                    <span>- S${order.pricing.specialBundleDiscount!.toFixed(2)}</span>
+                  </div>
+                )}
+
+                {(order.pricing.totalSavings ?? order.pricing.bundleDiscount) > 0 && (
+                  <div className="flex justify-between text-[#9E2328] font-semibold">
+                    <span>Total Promotional Savings:</span>
+                    <span>
+                      - S${(order.pricing.totalSavings ?? order.pricing.bundleDiscount).toFixed(2)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex justify-between">
+                  <span className="text-[#6F6A65]">Product Subtotal:</span>
+                  <span className="font-semibold">S${order.pricing.productTotal.toFixed(2)}</span>
                 </div>
 
                 <div className="flex justify-between">
@@ -275,13 +373,13 @@ export const AdminOrderDetailPage: React.FC = () => {
                     Delivery ({order.delivery.deliveryMethod === 'express' ? 'Express Delivery' : 'Standard Delivery'}):
                   </span>
                   <span>
-                    {order.pricing.deliveryFee === 0 ? 'FREE' : `SGD ${order.pricing.deliveryFee.toFixed(2)}`}
+                    {order.pricing.deliveryFee === 0 ? 'FREE' : `S$${order.pricing.deliveryFee.toFixed(2)}`}
                   </span>
                 </div>
 
                 <div className="flex justify-between font-serif font-bold text-base pt-3 border-t border-[#DED7CE] text-[#222222]">
                   <span>Final Total:</span>
-                  <span className="text-[#BE3A34]">SGD {order.pricing.estimatedTotal.toFixed(2)}</span>
+                  <span className="text-[#BE3A34]">S${order.pricing.estimatedTotal.toFixed(2)}</span>
                 </div>
               </div>
             )}

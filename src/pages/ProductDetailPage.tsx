@@ -20,21 +20,27 @@ import {
 import { PRODUCTS } from '../data/products';
 import { PetBadge } from '../components/common/Badge';
 import { useOrder } from '../context/OrderContext';
-import { getProductPricing } from '../lib/pricing';
-import { ACTIVE_LAUNCH_PROMOTION } from '../config/promotions';
+import { getProductPricing, getCartLineTotal, centsToDollars } from '../lib/pricing';
+import {
+  YEAR_END_2026_CAMPAIGN,
+  HOLIDAY_BREAK_NOTICE,
+  isHolidayBreakNoticeVisible,
+} from '../config/promotions';
+import { DELIVERY_CONFIG } from '../lib/delivery';
 import { ProductCard } from '../components/products/ProductCard';
 import { GeneralFaqSection } from '../components/products/GeneralFaqSection';
 
 export const ProductDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const { 
-    addToOrder, 
-    updateQuantity, 
-    getItemQuantity, 
+  const {
+    addToOrder,
+    updateQuantity,
+    getItemQuantity,
     openCartDrawer,
     getProductStock,
+    getRemainingStock,
     isMaxStockReached,
-    getStockLimitMessage
+    getStockLimitMessage,
   } = useOrder();
 
   const product = PRODUCTS.find((p) => p.id === id || p.slug === id);
@@ -42,6 +48,9 @@ export const ProductDetailPage: React.FC = () => {
   const inStock = stock > 0 && product?.isAvailable !== false;
   const isMaxReached = product ? isMaxStockReached(product.id) : false;
   const stockLimitMessage = product ? getStockLimitMessage(product.id) : '';
+  const remainingAdditional = product ? getRemainingStock(product.id) : 0;
+  const isLowStock = inStock && stock <= 6;
+  const showHolidayNotice = isHolidayBreakNoticeVisible();
 
   // Selected image thumbnail index
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
@@ -109,6 +118,18 @@ export const ProductDetailPage: React.FC = () => {
 
   const handleDecrement = () => {
     updateQuantity(product.id, currentQuantity - 1);
+  };
+
+  const maxAllowedQty = currentQuantity + remainingAdditional;
+  const linePricing = getCartLineTotal(product, currentQuantity);
+
+  const handleSelectVolumeTier = (targetQty: number) => {
+    if (!inStock || isVeterinaryOnly || targetQty > maxAllowedQty) return;
+    if (currentQuantity === 0) {
+      addToOrder(product, targetQty);
+    } else {
+      updateQuantity(product.id, targetQty);
+    }
   };
 
   const precautionsList = Array.isArray(product.details.precautions)
@@ -220,55 +241,110 @@ export const ProductDetailPage: React.FC = () => {
                   </p>
                 </div>
               ) : (
-                <div className="p-5 bg-[#FAF7F2] rounded-2xl border border-[#DED7CE] space-y-2.5">
+                <div className="p-5 bg-[#FAF7F2] rounded-2xl border border-[#DED7CE] space-y-3">
                   <div className="flex items-baseline gap-3 flex-wrap">
-                    <span className="text-3xl font-heading font-bold text-charcoal">
-                      SGD {pricing.activePrice.toFixed(2)}
+                    <span
+                      className={`text-3xl font-heading font-bold ${
+                        pricing.isPromo ? 'text-[#BE3A34]' : 'text-charcoal'
+                      }`}
+                    >
+                      S${pricing.activePrice.toFixed(2)}
                     </span>
                     {pricing.isPromo && (
-                      <span className="text-sm text-charcoal-muted line-through font-medium">
-                        SGD {pricing.regularPrice.toFixed(2)}
-                      </span>
+                      <>
+                        <span className="text-base text-charcoal-muted line-through font-medium">
+                          S${pricing.regularPrice.toFixed(2)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-[#BE3A34] px-2.5 py-0.5 rounded-full shadow-xs">
+                          <span>{pricing.discountPercent}% OFF</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-brand-700 bg-brand-50 px-2.5 py-0.5 rounded-full border border-brand-200">
+                          <Sparkles className="w-3 h-3 text-brand-600" />
+                          <span>{YEAR_END_2026_CAMPAIGN.badgeText}</span>
+                        </span>
+                      </>
                     )}
-                    {pricing.isPromo && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-brand-600 bg-brand-50 px-2.5 py-0.5 rounded-full border border-brand-200">
-                        <Sparkles className="w-3 h-3 text-brand-600" />
-                        <span>{ACTIVE_LAUNCH_PROMOTION.badgeText}</span>
+                    {isLowStock && (
+                      <span className="inline-flex items-center text-[11px] font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+                        Only {stock} left
                       </span>
                     )}
                   </div>
 
-                  {/* Dedicated Complete V Launch Offer display */}
-                  {pricing.isPromo && product.id === 'complete-v' ? (
-                    <div className="pt-3 border-t border-[#DED7CE]/70 space-y-2">
-                      <div className="flex items-center gap-2 text-xs font-bold text-brand-700">
-                        <Tag className="w-3.5 h-3.5 text-brand-600 flex-shrink-0" />
-                        <span>Launch Offer</span>
+                  {/* Interactive Buy More, Save More Volume Offers (Complete V & Fresh Omega-3 Mini) */}
+                  {pricing.isPromo && pricing.volumeTiers.length > 1 && (
+                    <div className="pt-3 border-t border-[#DED7CE]/70 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#BE3A34]">
+                          <Tag className="w-3.5 h-3.5 text-[#BE3A34] flex-shrink-0" />
+                          <span>Buy More, Save More</span>
+                        </div>
+                        <span className="text-[10px] font-medium text-charcoal-muted">
+                          Select a quantity · Applied automatically
+                        </span>
                       </div>
-                      <div className="grid grid-cols-3 gap-2 text-center">
-                        <div className="p-2 bg-white rounded-xl border border-[#DED7CE] shadow-xs">
-                          <span className="text-[11px] text-charcoal-muted block font-medium">1 box</span>
-                          <span className="text-xs font-bold text-charcoal">S$12.90</span>
-                        </div>
-                        <div className="p-2 bg-white rounded-xl border border-[#DED7CE] shadow-xs">
-                          <span className="text-[11px] text-charcoal-muted block font-medium">2 boxes</span>
-                          <span className="text-xs font-bold text-charcoal">S$24.00</span>
-                        </div>
-                        <div className="p-2 bg-brand-50/80 rounded-xl border border-brand-200 shadow-xs">
-                          <span className="text-[11px] text-brand-700 block font-bold">3 boxes</span>
-                          <span className="text-xs font-extrabold text-brand-800">S$34.90</span>
-                        </div>
+                      <div
+                        className={`grid gap-2 text-center ${
+                          pricing.volumeTiers.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+                        }`}
+                      >
+                        {pricing.volumeTiers.map((tier) => {
+                          const tierPrice = centsToDollars(tier.totalCents);
+                          const regularForTier = pricing.regularPrice * tier.quantity;
+                          const tierSavings = Math.max(0, regularForTier - tierPrice);
+                          const isSelected = currentQuantity === tier.quantity;
+                          const exceedsStock = !inStock || tier.quantity > maxAllowedQty;
+
+                          return (
+                            <button
+                              key={tier.quantity}
+                              type="button"
+                              disabled={exceedsStock}
+                              onClick={() => handleSelectVolumeTier(tier.quantity)}
+                              className={`p-2.5 rounded-xl border text-center transition-all ${
+                                exceedsStock
+                                  ? 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed opacity-60'
+                                  : isSelected
+                                    ? 'bg-[#BE3A34] border-[#BE3A34] text-white shadow-sm ring-2 ring-[#BE3A34]/25'
+                                    : 'bg-white border-[#DED7CE] hover:border-[#BE3A34] text-charcoal shadow-xs cursor-pointer'
+                              }`}
+                            >
+                              <span
+                                className={`text-[11px] block font-bold ${
+                                  isSelected ? 'text-[#F6DEC0]' : 'text-charcoal-muted'
+                                }`}
+                              >
+                                {tier.label}
+                              </span>
+                              <span
+                                className={`text-sm font-extrabold block mt-0.5 ${
+                                  isSelected ? 'text-white' : 'text-charcoal'
+                                }`}
+                              >
+                                S${tierPrice.toFixed(2)}
+                              </span>
+                              <span
+                                className={`text-[10px] block mt-0.5 font-semibold ${
+                                  exceedsStock
+                                    ? 'text-gray-400'
+                                    : isSelected
+                                      ? 'text-[#FAF7F2]/90'
+                                      : 'text-[#BE3A34]'
+                                }`}
+                              >
+                                {exceedsStock
+                                  ? 'Exceeds stock'
+                                  : `Save S$${tierSavings.toFixed(2)}`}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                       <p className="text-[11px] text-charcoal-muted">
-                        Discount automatically applied in cart. Combine multiple sets for larger quantities.
+                        No promo code needed. Best valid quantity combination is applied automatically for any quantity.
                       </p>
                     </div>
-                  ) : pricing.isPromo && pricing.bundleOfferText ? (
-                    <div className="pt-2 border-t border-[#DED7CE]/70 flex items-center gap-2 text-xs font-semibold text-charcoal">
-                      <Tag className="w-3.5 h-3.5 text-brand-600 flex-shrink-0" />
-                      <span>{pricing.bundleOfferText}</span>
-                    </div>
-                  ) : null}
+                  )}
                 </div>
               )}
 
@@ -312,16 +388,25 @@ export const ProductDetailPage: React.FC = () => {
                 ) : currentQuantity === 0 ? (
                   <button
                     type="button"
+                    disabled={isMaxReached}
                     onClick={handleAddInitial}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm px-8 py-4 rounded-full shadow-md hover:shadow-lg transition-all active:scale-[0.98]"
+                    className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 font-bold text-sm px-8 py-4 rounded-full shadow-md transition-all ${
+                      isMaxReached
+                        ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                        : 'bg-brand-600 hover:bg-brand-700 text-white hover:shadow-lg active:scale-[0.98]'
+                    }`}
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Add to Order · SGD {pricing.activePrice.toFixed(2)}</span>
+                    <span>
+                      {isMaxReached
+                        ? 'Stock Limit Reached in Cart'
+                        : `Add to Order · S$${pricing.activePrice.toFixed(2)}`}
+                    </span>
                   </button>
                 ) : (
                   <div>
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                      <div className="flex items-center justify-between border-2 border-brand-600 rounded-full bg-brand-50/60 p-1.5 shadow-xs min-w-[13rem]">
+                      <div className="flex items-center justify-between border-2 border-brand-600 rounded-full bg-brand-50/60 p-1.5 shadow-xs min-w-[14rem]">
                         <button
                           type="button"
                           onClick={handleDecrement}
@@ -335,8 +420,11 @@ export const ProductDetailPage: React.FC = () => {
                           <span className="text-sm font-bold text-charcoal block">
                             {currentQuantity} in Order
                           </span>
-                          <span className="text-[10px] text-charcoal-muted font-medium">
-                            SGD {(pricing.activePrice * currentQuantity).toFixed(2)}
+                          <span className="text-[11px] text-[#BE3A34] font-bold">
+                            S${linePricing.lineTotal.toFixed(2)}
+                            {linePricing.hasVolumeDiscount && (
+                              <span className="ml-1 text-[10px] text-emerald-700">(Tier Applied)</span>
+                            )}
                           </span>
                         </div>
 
@@ -372,11 +460,18 @@ export const ProductDetailPage: React.FC = () => {
                 )}
               </div>
 
+              {/* Holiday Break Notice */}
+              {showHolidayNotice && !isVeterinaryOnly && (
+                <div className="p-3 rounded-2xl bg-[#FAF7F2] border border-[#DED7CE] text-[11px] text-charcoal-muted leading-relaxed">
+                  {HOLIDAY_BREAK_NOTICE.message}
+                </div>
+              )}
+
               {/* Delivery Assurance & Lineage */}
               <div className="pt-4 border-t border-[#DED7CE]/70 flex flex-col sm:flex-row gap-4 text-xs text-charcoal-muted">
                 <div className="flex items-center gap-2">
                   <Truck className="w-4 h-4 text-brand-600 flex-shrink-0" />
-                  <span>{isVeterinaryOnly ? 'Dispensed via authorized SG veterinary clinics' : 'FREE Standard Delivery on orders S$70+'}</span>
+                  <span>{isVeterinaryOnly ? 'Dispensed via authorized SG veterinary clinics' : DELIVERY_CONFIG.customerWording}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-sage-600 flex-shrink-0" />

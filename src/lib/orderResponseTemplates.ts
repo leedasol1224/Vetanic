@@ -1,5 +1,7 @@
 import { OrderRecord } from '../types/order';
 import { TemplateType } from '../types/communication';
+import { DELIVERY_CONFIG } from './delivery';
+import { getSpecialBundleById } from './pricing';
 
 export interface TemplateParams {
   order: OrderRecord;
@@ -9,16 +11,73 @@ export interface TemplateParams {
   customCollectionNotes?: string;
 }
 
+function getLineSnapshot(order: OrderRecord, productId: string) {
+  return order.pricing?.lineItems?.find((l) => l.productId === productId);
+}
+
+function getLineAmount(order: OrderRecord, item: OrderRecord['items'][number]): number {
+  const snap = getLineSnapshot(order, item.productId);
+  if (snap && typeof snap.lineTotal === 'number') {
+    return snap.lineTotal;
+  }
+  if (typeof item.lineTotal === 'number') {
+    return item.lineTotal;
+  }
+  return Number((item.unitPrice * item.quantity).toFixed(2));
+}
+
+function getBundleComponentsForItem(order: OrderRecord, item: OrderRecord['items'][number]) {
+  const snap = getLineSnapshot(order, item.productId);
+  if (snap?.components && snap.components.length > 0) {
+    return snap.components.map((c) => ({
+      productName: c.productName,
+      quantity: c.totalQuantity || c.quantityPerBundle * item.quantity,
+    }));
+  }
+  if (item.components && item.components.length > 0) {
+    return item.components.map((c) => ({
+      productName: c.productName,
+      quantity: c.quantity * item.quantity,
+    }));
+  }
+  const bundleDef = getSpecialBundleById(item.productId);
+  if (bundleDef) {
+    return bundleDef.components.map((c) => ({
+      productName: c.productName,
+      quantity: c.quantity * item.quantity,
+    }));
+  }
+  return [];
+}
+
+function formatItemWithOptionalBundle(
+  order: OrderRecord,
+  item: OrderRecord['items'][number],
+  includePrice: boolean
+): string {
+  const lineTotal = getLineAmount(order, item).toFixed(2);
+  const components = getBundleComponentsForItem(order, item);
+  const header = includePrice
+    ? `${item.productName} × ${item.quantity} — S$${lineTotal}`
+    : `${item.productName} × ${item.quantity}`;
+
+  if (components.length > 0) {
+    const compLines = components.map((c) => `- ${c.productName} × ${c.quantity}`).join('\n');
+    return `${header}\n${compLines}`;
+  }
+  return header;
+}
+
 export function formatOrderItemsList(order: OrderRecord): string {
   return order.items
-    .map((item) => `${item.productName} × ${item.quantity}`)
-    .join('\n');
+    .map((item) => formatItemWithOptionalBundle(order, item, false))
+    .join('\n\n');
 }
 
 export function formatDetailedItemBreakdown(order: OrderRecord): string {
   return order.items
-    .map((item) => `• ${item.productName} (${item.packageSize}) × ${item.quantity} — S$${(item.unitPrice * item.quantity).toFixed(2)}`)
-    .join('\n');
+    .map((item) => formatItemWithOptionalBundle(order, item, true))
+    .join('\n\n');
 }
 
 export function formatPaymentInstructions(order: OrderRecord): string {
@@ -58,12 +117,12 @@ export function generateOrderResponse(type: TemplateType, params: TemplateParams
         : order.items;
 
       const availableItemsList = availableItems
-        .map((item) => `${item.productName} × ${item.quantity}`)
-        .join('\n');
+        .map((item) => formatItemWithOptionalBundle(order, item, false))
+        .join('\n\n');
 
       const itemsBreakdown = order.items
-        .map((item) => `• ${item.productName} (${item.packageSize}) × ${item.quantity} — S$${(item.unitPrice * item.quantity).toFixed(2)}`)
-        .join('\n');
+        .map((item) => formatItemWithOptionalBundle(order, item, true))
+        .join('\n\n');
 
       const deliveryFeeFormatted = (order.pricing?.deliveryFee || 0) === 0
         ? 'S$0.00 (FREE)'
@@ -107,15 +166,20 @@ Thank you for supporting VETANIC! ☺️`;
         : order.items.filter((i) => !availableItems.some((a) => a.productId === i.productId));
 
       const availableItemsList = availableItems
-        .map((i) => `• ${i.productName} × ${i.quantity} (S$${(i.unitPrice * i.quantity).toFixed(2)})`)
-        .join('\n');
+        .map((i) => formatItemWithOptionalBundle(order, i, true))
+        .join('\n\n');
 
       const unavailableItemsList = unavailableItems
-        .map((i) => `• ${i.productName} × ${i.quantity}`)
-        .join('\n');
+        .map((i) => formatItemWithOptionalBundle(order, i, false))
+        .join('\n\n');
 
-      const availableSubtotal = availableItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
-      const delivery = availableSubtotal >= 50 ? 0 : 4.50;
+      const availableSubtotal = availableItems.reduce((sum, i) => sum + getLineAmount(order, i), 0);
+      const delivery =
+        order.delivery.deliveryMethod === 'express'
+          ? DELIVERY_CONFIG.options.express.baseFee
+          : availableSubtotal >= DELIVERY_CONFIG.freeThreshold
+            ? 0
+            : DELIVERY_CONFIG.options.standard.baseFee;
       const updatedTotal = (availableSubtotal + delivery).toFixed(2);
 
       return `Hi ${customerName}, thank you for your VETANIC order 🐾
@@ -147,8 +211,8 @@ Sorry for the inconvenience and thank you for your understanding.`;
         : order.items;
 
       const oosList = oosItems
-        .map((i) => `• ${i.productName} × ${i.quantity}`)
-        .join('\n');
+        .map((i) => formatItemWithOptionalBundle(order, i, false))
+        .join('\n\n');
 
       return `Hi ${customerName}, thank you for your interest in VETANIC 🐾
 

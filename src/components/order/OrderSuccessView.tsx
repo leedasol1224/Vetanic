@@ -88,42 +88,64 @@ export const OrderSuccessView: React.FC<OrderSuccessViewProps> = ({ order, onRes
           </h3>
 
           <div className="space-y-2">
-            {order.items.map((item, idx) => (
-              <div key={idx} className="flex justify-between items-center text-xs">
-                <span className="font-medium text-charcoal">
-                  {item.productName} ({item.packageSize}) × {item.quantity}
-                </span>
-                <span className="font-bold text-charcoal">
-                  SGD {(item.unitPrice * item.quantity).toFixed(2)}
-                </span>
-              </div>
-            ))}
+            {order.items.map((item, idx) => {
+              const snap = order.pricing?.lineItems?.find((l) => l.productId === item.productId);
+              const lineTotal =
+                typeof snap?.lineTotal === 'number'
+                  ? snap.lineTotal
+                  : item.unitPrice * item.quantity;
+              return (
+                <div key={idx} className="space-y-0.5 text-xs">
+                  <div className="flex justify-between items-center">
+                    <span className="font-medium text-charcoal">
+                      {item.productName} × {item.quantity}
+                    </span>
+                    <span className="font-bold text-charcoal">
+                      S${lineTotal.toFixed(2)}
+                    </span>
+                  </div>
+                  {snap?.components && snap.components.length > 0 && (
+                    <div className="pl-3 text-[11px] text-charcoal-muted">
+                      {snap.components.map((c) => (
+                        <div key={c.productId}>
+                          - {c.productName} × {c.totalQuantity}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {order.pricing && (
             <div className="pt-3 border-t border-[#DED7CE] space-y-1.5 text-xs text-charcoal">
               <div className="flex justify-between">
-                <span className="text-charcoal-muted">Subtotal:</span>
-                <span>SGD {order.pricing.subtotal.toFixed(2)}</span>
+                <span className="text-charcoal-muted">Regular Product Total:</span>
+                <span>S${(order.pricing.regularSubtotal ?? order.pricing.subtotal).toFixed(2)}</span>
               </div>
-              {order.pricing.bundleDiscount > 0 && (
+              {(order.pricing.totalSavings ?? order.pricing.bundleDiscount) > 0 && (
                 <div className="flex justify-between text-brand-600 font-semibold">
                   <span className="flex items-center gap-1">
                     <Tag className="w-3 h-3" />
-                    <span>Mix & Match Discount:</span>
+                    <span>Year-End Sale Savings:</span>
                   </span>
-                  <span>- SGD {order.pricing.bundleDiscount.toFixed(2)}</span>
+                  <span>- S${(order.pricing.totalSavings ?? order.pricing.bundleDiscount).toFixed(2)}</span>
                 </div>
               )}
               <div className="flex justify-between">
+                <span className="text-charcoal-muted">Product Subtotal:</span>
+                <span className="font-semibold">S${order.pricing.productTotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-charcoal-muted">Delivery ({getDeliveryLabel(order.delivery.deliveryMethod)}):</span>
                 <span>
-                  {order.pricing.deliveryFee === 0 ? 'FREE' : `SGD ${order.pricing.deliveryFee.toFixed(2)}`}
+                  {order.pricing.deliveryFee === 0 ? 'FREE' : `S$${order.pricing.deliveryFee.toFixed(2)}`}
                 </span>
               </div>
               <div className="flex justify-between font-bold text-sm pt-1 border-t border-[#DED7CE] text-charcoal">
-                <span>Estimated Total:</span>
-                <span className="font-serif">SGD {order.pricing.estimatedTotal.toFixed(2)}</span>
+                <span>Final Total:</span>
+                <span className="font-serif">S${order.pricing.estimatedTotal.toFixed(2)}</span>
               </div>
             </div>
           )}

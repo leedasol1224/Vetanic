@@ -1,18 +1,41 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useLocation } from 'react-router-dom';
 import { PRODUCTS } from '../data/products';
 import { ProductCard } from '../components/products/ProductCard';
 import { ProductFilters } from '../components/products/ProductFilters';
+import { YearEndBundlesSection } from '../components/products/YearEndBundlesSection';
 import { PetType, ProductCategory } from '../types/product';
-import { Sparkles, RotateCcw } from 'lucide-react';
+import { Sparkles, RotateCcw, CalendarClock } from 'lucide-react';
 import { sortProductsByStockAvailability } from '../lib/inventory';
 import { useOrder } from '../context/OrderContext';
+import {
+  YEAR_END_2026_CAMPAIGN,
+  HOLIDAY_BREAK_NOTICE,
+  isYearEndSaleActive,
+  isHolidayBreakNoticeVisible,
+} from '../config/promotions';
 
 export const ProductsPage: React.FC = () => {
   const { inventoryVersion } = useOrder();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const [selectedPet, setSelectedPet] = useState<'all' | PetType>('all');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
+
+  const saleActive = isYearEndSaleActive();
+  const showHolidayNotice = isHolidayBreakNoticeVisible();
+
+  // Support smooth anchor jump to #year-end-bundles
+  useEffect(() => {
+    if (location.hash === '#year-end-bundles') {
+      const el = document.getElementById('year-end-bundles');
+      if (el) {
+        setTimeout(() => {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      }
+    }
+  }, [location.hash]);
 
   // Read URL query parameters on mount or change
   useEffect(() => {
@@ -63,13 +86,11 @@ export const ProductsPage: React.FC = () => {
   // Filter & sort products (in-stock first, sold-out at the bottom)
   const displayedProducts = useMemo(() => {
     const filtered = PRODUCTS.filter((product) => {
-      // Pet filter
       if (selectedPet !== 'all') {
         if (selectedPet === 'dog' && product.petType === 'cat') return false;
         if (selectedPet === 'cat' && product.petType === 'dog') return false;
       }
 
-      // Category filter
       if (selectedCategory !== 'all') {
         if (product.category !== selectedCategory) return false;
       }
@@ -85,19 +106,40 @@ export const ProductsPage: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Page Header */}
         <div className="text-center max-w-2xl mx-auto mb-10">
-          <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-brand-50 text-brand-600 text-xs font-bold uppercase tracking-wider mb-3 border border-brand-200">
-            <Sparkles className="w-3.5 h-3.5 text-brand-600" />
-            <span>Singapore Official Range</span>
-          </div>
+          {saleActive ? (
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#BE3A34] text-white text-xs font-bold uppercase tracking-wider mb-3 shadow-xs">
+              <Sparkles className="w-3.5 h-3.5 text-[#F6DEC0]" />
+              <span>
+                {YEAR_END_2026_CAMPAIGN.name} · {YEAR_END_2026_CAMPAIGN.shortDateRangeLabel}
+              </span>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-brand-50 text-brand-600 text-xs font-bold uppercase tracking-wider mb-3 border border-brand-200">
+              <Sparkles className="w-3.5 h-3.5 text-brand-600" />
+              <span>Singapore Official Range</span>
+            </div>
+          )}
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-charcoal tracking-tight mb-3">
-            Our Products
+            {saleActive ? 'Year-End Sale Catalogue' : 'Our Products'}
           </h1>
 
           <p className="text-base text-charcoal-muted">
-            Find everyday wellness support for your companion.
+            {saleActive
+              ? 'Up to 43% off individual essentials, Buy More Save More tiers, and limited Year-End bundles.'
+              : 'Find everyday wellness support for your companion.'}
           </p>
+
+          {showHolidayNotice && (
+            <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white border border-[#DED7CE] text-xs text-charcoal-muted shadow-xs">
+              <CalendarClock className="w-4 h-4 text-[#BE3A34] flex-shrink-0" />
+              <span>{HOLIDAY_BREAK_NOTICE.message}</span>
+            </div>
+          )}
         </div>
+
+        {/* Dedicated Year-End Special Bundles Section (auto-hides after 23 Dec) */}
+        <YearEndBundlesSection />
 
         {/* Filter Controls */}
         <div className="mb-10 max-w-4xl mx-auto">

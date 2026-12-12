@@ -6,7 +6,7 @@ export const BRAND_CONTENT = {
   smallBrandRelationship: 'An international brand of Nongshim Banryodaum',
   brandRelationText: 'VETANIC is the international-facing brand of Nongshim Banryodaum, bringing thoughtfully developed Korean pet wellness products to pet families beyond Korea.',
   footerRelationText: 'VETANIC is the international-facing brand of Nongshim Banryodaum.',
-  freeDeliveryHighlight: 'FREE Standard Delivery on orders S$70+',
+  freeDeliveryHighlight: 'FREE Standard Delivery on orders S$100+',
   originCountry: 'Korea',
   initialMarket: 'Singapore',
 

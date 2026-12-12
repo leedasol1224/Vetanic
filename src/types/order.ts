@@ -1,4 +1,5 @@
 import { Product } from './product';
+import type { PricingLineItemSnapshot } from '../../shared/pricingEngine.js';
 
 export interface OrderItem {
   product: Product;
@@ -43,8 +44,13 @@ export interface OrderAcknowledgements {
 }
 
 export interface PricingSummary {
+  campaignId?: string | null;
+  campaignName?: string | null;
+  isPromoActive?: boolean;
   regularSubtotal: number;
   productSubtotal: number;
+  volumeDiscount?: number;
+  specialBundleDiscount?: number;
   bundleDiscount: number;
   productTotal: number;
   deliveryFee: number;
@@ -54,10 +60,28 @@ export interface PricingSummary {
   wellnessSupportCount: number;
   treatsCount: number;
   completeVCount?: number;
+  omega3MiniCount?: number;
+  bundleCount?: number;
+  lineItems?: PricingLineItemSnapshot[];
   upsellMessages: string[];
   freeDeliveryMessage: string;
   isFreeDeliveryUnlocked: boolean;
   freeDeliveryThresholdDelta: number;
+}
+
+export interface OrderPricingSnapshot {
+  campaignId?: string | null;
+  campaignName?: string | null;
+  regularSubtotal?: number;
+  subtotal: number;
+  volumeDiscount?: number;
+  specialBundleDiscount?: number;
+  bundleDiscount: number;
+  totalSavings?: number;
+  productTotal: number;
+  deliveryFee: number;
+  estimatedTotal: number;
+  lineItems?: PricingLineItemSnapshot[];
 }
 
 export interface OrderSubmission {
@@ -73,14 +97,16 @@ export interface OrderSubmission {
     packageSize: string;
     quantity: number;
     unitPrice: number;
+    regularUnitPrice?: number;
+    lineTotal?: number;
+    isBundle?: boolean;
+    components?: Array<{
+      productId: string;
+      productName: string;
+      quantity: number;
+    }>;
   }>;
-  pricing?: {
-    subtotal: number;
-    bundleDiscount: number;
-    productTotal: number;
-    deliveryFee: number;
-    estimatedTotal: number;
-  };
+  pricing?: OrderPricingSnapshot;
 }
 
 export interface OrderRecord extends OrderSubmission {

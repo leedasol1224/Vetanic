@@ -26,8 +26,14 @@ import {
   Loader2,
   CheckCircle2
 } from 'lucide-react';
-import { getProductPricing } from '../lib/pricing';
-import { isLaunchPromoActive } from '../config/promotions';
+import {
+  calculateOrderPricing,
+  validateItemsAgainstInventory,
+} from '../lib/pricing';
+import {
+  HOLIDAY_BREAK_NOTICE,
+  isHolidayBreakNoticeVisible,
+} from '../config/promotions';
 import { saveGuestSession } from '../lib/guestOrderLookup';
 
 export const OrderPage: React.FC = () => {
@@ -42,8 +48,11 @@ export const OrderPage: React.FC = () => {
     submitOrder, 
     lastSubmittedOrder, 
     setLastSubmittedOrder,
-    getProductStock
+    getStockMap,
+    refreshInventory
   } = useOrder();
+
+  const showHolidayNotice = isHolidayBreakNoticeVisible();
 
   // Form State
   const [fullName, setFullName] = useState('');
@@ -224,19 +233,27 @@ export const OrderPage: React.FC = () => {
       return;
     }
 
-    // Validate that no item exceeds available inventory
-    for (const item of items) {
-      const stock = getProductStock(item.product.id);
-      if (item.quantity > stock) {
-        setErrorMessage(
-          stock <= 0
-            ? `${item.product.name} is currently sold out. Please remove it from your order.`
-            : `Only ${stock} available in stock for ${item.product.name}. Please adjust your quantity.`
-        );
-        return;
-      }
+    // 1. Validate shared inventory across individual products, volume tiers, and special bundles
+    const now = new Date();
+    const stockValidation = validateItemsAgainstInventory(items, getStockMap(), now);
+    if (!stockValidation.valid) {
+      setErrorMessage(
+        stockValidation.errors[0] || 'One or more items in your order exceed available stock.'
+      );
+      return;
     }
 
+    // 2. Recalculate current cart right before submission to detect campaign expiry or price changes
+    const freshPricing = calculateOrderPricing(items, deliveryMethod, now);
+    if (Math.round(freshPricing.estimatedTotal * 100) !== Math.round(pricingSummary.estimatedTotal * 100)) {
+      await refreshInventory();
+      setErrorMessage(
+        `Your order total has been updated to S$${freshPricing.estimatedTotal.toFixed(2)} because promotional pricing or campaign availability changed. Please review your updated summary and submit again.`
+      );
+      return;
+    }
+
+    const lineItems = freshPricing.lineItems || [];
     const submissionPayload: OrderSubmission = {
       customer: {
         fullName: fullName.trim(),
@@ -260,21 +277,36 @@ export const OrderPage: React.FC = () => {
       referralSource,
       otherReferralSource: referralSource === 'Other' ? otherReferral.trim() : undefined,
       items: items.map((item) => {
-        const pricing = getProductPricing(item.product);
+        const snap = lineItems.find((l) => l.productId === item.product.id);
         return {
           productId: item.product.id,
           productName: item.product.name,
           packageSize: item.product.packageSize,
           quantity: item.quantity,
-          unitPrice: pricing.activePrice
+          unitPrice: snap ? snap.effectiveUnitPrice : item.product.regularPrice,
+          regularUnitPrice: snap ? snap.regularUnitPrice : item.product.regularPrice,
+          lineTotal: snap ? snap.lineTotal : Number((item.product.regularPrice * item.quantity).toFixed(2)),
+          isBundle: Boolean(snap?.isBundle || item.product.isBundle),
+          components: snap?.components?.map((c) => ({
+            productId: c.productId,
+            productName: c.productName,
+            quantity: c.quantityPerBundle
+          }))
         };
       }),
       pricing: {
-        subtotal: pricingSummary.productSubtotal,
-        bundleDiscount: pricingSummary.bundleDiscount,
-        productTotal: pricingSummary.productTotal,
-        deliveryFee: pricingSummary.deliveryFee,
-        estimatedTotal: pricingSummary.estimatedTotal
+        campaignId: freshPricing.campaignId,
+        campaignName: freshPricing.campaignName,
+        regularSubtotal: freshPricing.regularSubtotal,
+        subtotal: freshPricing.productSubtotal,
+        volumeDiscount: freshPricing.volumeDiscount,
+        specialBundleDiscount: freshPricing.specialBundleDiscount,
+        bundleDiscount: freshPricing.bundleDiscount,
+        totalSavings: freshPricing.savingsAmount,
+        productTotal: freshPricing.productTotal,
+        deliveryFee: freshPricing.deliveryFee,
+        estimatedTotal: freshPricing.estimatedTotal,
+        lineItems: freshPricing.lineItems
       }
     };
 
@@ -290,7 +322,10 @@ export const OrderPage: React.FC = () => {
         details: err?.details || err?.cause?.message || null,
         hint: err?.hint || null
       });
-      if (err?.message && (err.message.includes('stock') || err.message.includes('available'))) {
+      if (err?.code === 'PRICE_CHANGED' || err?.code === 'INSUFFICIENT_STOCK') {
+        await refreshInventory();
+        setErrorMessage(err.message);
+      } else if (err?.message && (err.message.includes('stock') || err.message.includes('available') || err.message.includes('Sold Out'))) {
         setErrorMessage(err.message);
       } else {
         setErrorMessage(
@@ -323,9 +358,15 @@ export const OrderPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Free Delivery & Mix-and-match progress banner */}
-        <div className="mb-8">
+        {/* Free Delivery & Volume Offer progress banner */}
+        <div className="mb-6 space-y-3">
           <DeliveryProgressBar />
+          {showHolidayNotice && (
+            <div className="p-3.5 rounded-2xl bg-[#FAF7F2] border border-[#DED7CE] flex items-center gap-2.5 text-xs text-charcoal">
+              <AlertCircle className="w-4 h-4 text-[#BE3A34] flex-shrink-0" />
+              <span className="font-medium leading-relaxed">{HOLIDAY_BREAK_NOTICE.message}</span>
+            </div>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-8">
@@ -365,10 +406,10 @@ export const OrderPage: React.FC = () => {
               <div>
                 Total Selected: <strong className="text-charcoal font-bold">{totalQuantity} {totalQuantity === 1 ? 'unit' : 'units'}</strong>
               </div>
-              {isLaunchPromoActive() && pricingSummary.savingsAmount > 0 && (
-                <div className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 bg-brand-50 px-3 py-1 rounded-lg border border-brand-200">
-                  <Tag className="w-3.5 h-3.5 text-brand-600" />
-                  <span>You save SGD {pricingSummary.savingsAmount.toFixed(2)} with launch offers!</span>
+              {pricingSummary.savingsAmount > 0 && (
+                <div className="inline-flex items-center gap-1 text-xs font-bold text-[#BE3A34] bg-brand-50 px-3 py-1 rounded-lg border border-brand-200">
+                  <Tag className="w-3.5 h-3.5 text-[#BE3A34]" />
+                  <span>You save S${pricingSummary.savingsAmount.toFixed(2)} with Year-End Sale offers!</span>
                 </div>
               )}
             </div>
@@ -563,9 +604,9 @@ export const OrderPage: React.FC = () => {
                   </div>
                   <span className="text-[11px] text-charcoal-muted ml-5">
                     {pricingSummary.isFreeDeliveryUnlocked ? (
-                      <strong className="text-brand-600 font-bold">FREE (Orders S$70+)</strong>
+                      <strong className="text-brand-600 font-bold">FREE (Orders S$100+)</strong>
                     ) : (
-                      'SGD 4.50 (FREE on orders S$70+)'
+                      'S$4.50 (FREE on orders S$100+)'
                     )}
                   </span>
                 </label>
@@ -889,46 +930,46 @@ export const OrderPage: React.FC = () => {
             {/* Financial Breakdown */}
             <div className="space-y-2.5 border-y border-[#3D3D3D] py-4 text-xs text-[#DED7CE]">
               <div className="flex justify-between items-center">
-                <span>Product Subtotal ({totalQuantity} items):</span>
+                <span>Regular Product Total ({totalQuantity} {totalQuantity === 1 ? 'item' : 'items'}):</span>
                 <span className="font-semibold text-white">
-                  SGD {pricingSummary.productSubtotal.toFixed(2)}
+                  S${pricingSummary.regularSubtotal.toFixed(2)}
                 </span>
               </div>
 
-              {pricingSummary.bundleDiscount > 0 && (
-                <div className="flex justify-between items-center text-[#A8B89A] font-medium">
+              {pricingSummary.savingsAmount > 0 && (
+                <div className="flex justify-between items-center text-[#F6DEC0] font-semibold">
                   <span className="flex items-center gap-1">
-                    <Tag className="w-3.5 h-3.5 text-[#A8B89A]" />
-                    <span>Mix & Match Discount:</span>
+                    <Tag className="w-3.5 h-3.5 text-[#F6DEC0]" />
+                    <span>Year-End Sale Savings:</span>
                   </span>
                   <span className="font-bold">
-                    - SGD {pricingSummary.bundleDiscount.toFixed(2)}
+                    - S${pricingSummary.savingsAmount.toFixed(2)}
                   </span>
                 </div>
               )}
 
               <div className="flex justify-between items-center pt-1 border-t border-[#3D3D3D]">
-                <span className="font-semibold text-white">Product Total:</span>
+                <span className="font-semibold text-white">Product Subtotal:</span>
                 <span className="font-bold text-white">
-                  SGD {pricingSummary.productTotal.toFixed(2)}
+                  S${pricingSummary.productTotal.toFixed(2)}
                 </span>
               </div>
 
               <div className="flex justify-between items-center">
-                <span>Delivery ({deliveryMethod === 'express' ? 'Express Delivery' : 'Standard Delivery'}):</span>
+                <span>Delivery Fee ({deliveryMethod === 'express' ? 'Express Delivery' : 'Standard Delivery'}):</span>
                 <span className="font-semibold text-white">
                   {pricingSummary.deliveryFee === 0 ? (
                     <span className="text-[#A8B89A] font-bold">FREE</span>
                   ) : (
-                    `SGD ${pricingSummary.deliveryFee.toFixed(2)}`
+                    `S$${pricingSummary.deliveryFee.toFixed(2)}`
                   )}
                 </span>
               </div>
 
               <div className="flex justify-between items-center pt-2 border-t border-[#3D3D3D] text-sm">
-                <span className="font-bold text-white">Estimated Total:</span>
+                <span className="font-bold text-white">Final Total:</span>
                 <span className="font-serif font-bold text-xl text-white">
-                  SGD {pricingSummary.estimatedTotal.toFixed(2)}
+                  S${pricingSummary.estimatedTotal.toFixed(2)}
                 </span>
               </div>
             </div>

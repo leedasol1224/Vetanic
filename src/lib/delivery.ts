@@ -1,3 +1,5 @@
+import { DELIVERY_POLICY, calculateDeliveryFeeCents, centsToDollars, dollarsToCents } from '../../shared/pricingEngine.js';
+
 export type DeliveryOptionId = 'standard' | 'express';
 
 export interface DeliveryConfigOption {
@@ -12,34 +14,33 @@ export interface DeliveryConfigOption {
 export const DELIVERY_CONFIG: {
   options: Record<DeliveryOptionId, DeliveryConfigOption>;
   freeThreshold: number;
+  customerWording: string;
 } = {
-  freeThreshold: 70.00,
+  freeThreshold: DELIVERY_POLICY.freeThreshold, // S$100.00 (permanent policy)
+  customerWording: DELIVERY_POLICY.customerWording,
   options: {
     standard: {
       id: 'standard',
       name: 'Standard Delivery',
       subtitle: 'Standard local delivery (Singapore)',
-      baseFee: 4.50,
-      freeThreshold: 70.00,
+      baseFee: DELIVERY_POLICY.standardFee,
+      freeThreshold: DELIVERY_POLICY.freeThreshold,
       estimatedTime: '2–3 business days'
     },
     express: {
       id: 'express',
       name: 'Express Delivery',
       subtitle: 'Faster delivery option',
-      baseFee: 9.00,
-      freeThreshold: 0, // Express maintains surcharge or can be configured
+      baseFee: DELIVERY_POLICY.expressFee,
+      freeThreshold: 0, // Express maintains existing surcharge & rules
       estimatedTime: 'Faster delivery option'
     }
   }
 };
 
 export function calculateDeliveryFee(method: DeliveryOptionId, subtotalAfterDiscount: number): number {
-  const config = DELIVERY_CONFIG.options[method] || DELIVERY_CONFIG.options.standard;
-  if (config.freeThreshold > 0 && subtotalAfterDiscount >= config.freeThreshold) {
-    return 0;
-  }
-  return config.baseFee;
+  const feeCents = calculateDeliveryFeeCents(method, dollarsToCents(subtotalAfterDiscount));
+  return centsToDollars(feeCents);
 }
 
 export function formatDeliveryLabel(method: DeliveryOptionId | string): string {

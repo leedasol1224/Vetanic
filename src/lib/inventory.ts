@@ -10,6 +10,7 @@ import {
 } from '../types/inventory';
 import { OrderRecord } from '../types/order';
 import { fetchStorefrontInventoryFromSupabase } from './supabase';
+import { expandItemsToComponentUnits } from '../../shared/pricingEngine.js';
 
 type InventoryListener = () => void;
 const inventoryListeners = new Set<InventoryListener>();
@@ -635,18 +636,36 @@ export function addStockMovement(data: {
 }
 
 /**
- * Handle Order Stock Deduction on order status transition to 'Paid'
+ * Returns a flat map of { [productId]: currentStock } for all catalogue products.
+ */
+export function getStockQuantityMap(): Record<string, number> {
+  const records = getStoredInventoryRecords();
+  const map: Record<string, number> = {};
+  PRODUCTS.forEach((p) => {
+    const rec = records[p.id];
+    const stock = rec !== undefined ? rec.currentStock : (INITIAL_INVENTORY_DATA[p.id]?.currentStock ?? p.initialStock ?? 0);
+    map[p.id] = p.isAvailable === false ? 0 : Math.max(0, stock);
+  });
+  return map;
+}
+
+/**
+ * Handle Order Stock Deduction on order status transition to 'Paid'.
+ * Expands any special bundles into their physical component products so virtual bundles
+ * never hold separate inventory.
  */
 export function deductOrderStockOnPayment(order: OrderRecord): void {
   if (order.inventoryDeducted) {
     return; // Prevent duplicate deductions
   }
 
-  order.items.forEach((item) => {
+  const componentUnits = expandItemsToComponentUnits(order.items);
+  Object.entries(componentUnits).forEach(([productId, qty]) => {
+    if (qty <= 0) return;
     addStockMovement({
-      productId: item.productId,
+      productId,
       movementType: 'Sale',
-      quantityChange: -item.quantity,
+      quantityChange: -qty,
       reason: `Sale from Order ${order.orderReference}`,
       orderId: order.id,
       orderReference: order.orderReference,
@@ -656,18 +675,21 @@ export function deductOrderStockOnPayment(order: OrderRecord): void {
 }
 
 /**
- * Handle Order Stock Restoration on order cancellation if previously deducted
+ * Handle Order Stock Restoration on order cancellation if previously deducted.
+ * Expands any special bundles into their physical component products.
  */
 export function restoreOrderStockOnCancellation(order: OrderRecord): void {
   if (!order.inventoryDeducted || order.inventoryRestored) {
     return; // Only restore if deducted and not yet restored
   }
 
-  order.items.forEach((item) => {
+  const componentUnits = expandItemsToComponentUnits(order.items);
+  Object.entries(componentUnits).forEach(([productId, qty]) => {
+    if (qty <= 0) return;
     addStockMovement({
-      productId: item.productId,
+      productId,
       movementType: 'Cancellation Restock',
-      quantityChange: item.quantity,
+      quantityChange: qty,
       reason: `Restocked from cancelled order ${order.orderReference}`,
       orderId: order.id,
       orderReference: order.orderReference,

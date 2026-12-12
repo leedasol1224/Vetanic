@@ -1,23 +1,26 @@
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Minus, ArrowRight } from 'lucide-react';
+import { Plus, Minus, ArrowRight, Tag } from 'lucide-react';
 import { PRODUCTS } from '../../data/products';
 import { PetBadge } from '../common/Badge';
 import { useOrder } from '../../context/OrderContext';
 import { getProductPricing } from '../../lib/pricing';
 import { sortProductsByStockAvailability } from '../../lib/inventory';
+import { isYearEndSaleActive } from '../../config/promotions';
 
 export const VisualShopProducts: React.FC = () => {
   const [selectedPetFilter, setSelectedPetFilter] = useState<'all' | 'dog' | 'cat'>('all');
-  const { 
-    addToOrder, 
-    updateQuantity, 
-    getItemQuantity, 
-    getProductStock, 
-    isMaxStockReached, 
+  const {
+    addToOrder,
+    updateQuantity,
+    getItemQuantity,
+    getProductStock,
+    isMaxStockReached,
     getStockLimitMessage,
-    inventoryVersion
+    inventoryVersion,
   } = useOrder();
+
+  const saleActive = isYearEndSaleActive();
 
   // Filter 4 featured products based on pet type and sort in-stock first
   const displayProducts = useMemo(() => {
@@ -38,10 +41,10 @@ export const VisualShopProducts: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mb-12">
           <div>
             <span className="text-xs font-bold text-brand-600 uppercase tracking-wider block mb-1.5">
-              Daily Essentials
+              {saleActive ? 'Year-End Sale Picks' : 'Daily Essentials'}
             </span>
             <h2 className="text-3xl sm:text-4xl font-serif font-bold text-charcoal tracking-tight">
-              Find their everyday care.
+              {saleActive ? 'Shop Year-End Offers.' : 'Find their everyday care.'}
             </h2>
           </div>
 
@@ -83,8 +86,8 @@ export const VisualShopProducts: React.FC = () => {
           </div>
         </div>
 
-        {/* 4 Visually Large Product Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        {/* 4 Large Product Photography Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
           {displayProducts.map((product) => {
             const pricing = getProductPricing(product);
             const currentQuantity = getItemQuantity(product.id);
@@ -92,6 +95,7 @@ export const VisualShopProducts: React.FC = () => {
             const inStock = stock > 0 && product.isAvailable !== false;
             const isMaxReached = isMaxStockReached(product.id);
             const limitMessage = getStockLimitMessage(product.id);
+            const isLowStock = inStock && stock <= 6;
 
             return (
               <div
@@ -99,10 +103,7 @@ export const VisualShopProducts: React.FC = () => {
                 className="group relative flex flex-col bg-white rounded-3xl overflow-hidden border border-[#DED7CE] hover:border-brand-300 shadow-card hover:shadow-soft-lg transition-all duration-300"
               >
                 {/* Large Product Photography Stage */}
-                <Link
-                  to={`/products/${product.id}`}
-                  className="flex flex-col flex-1"
-                >
+                <Link to={`/products/${product.id}`} className="flex flex-col flex-1">
                   <div className="relative aspect-square w-full bg-white p-6 flex items-center justify-center border-b border-[#DED7CE]/50">
                     <img
                       src={product.imageUrl}
@@ -116,9 +117,21 @@ export const VisualShopProducts: React.FC = () => {
                       <PetBadge type={product.petType} size="sm" />
                     </div>
 
-                    {!inStock && (
-                      <div className="absolute top-3.5 right-3.5 bg-charcoal/80 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
+                    {/* Sold Out or Discount Badge */}
+                    {!inStock ? (
+                      <div className="absolute top-3.5 right-3.5 bg-charcoal/85 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
                         Sold Out
+                      </div>
+                    ) : pricing.isPromo && pricing.discountPercent > 0 ? (
+                      <div className="absolute top-3.5 right-3.5 bg-[#BE3A34] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
+                        {pricing.discountPercent}% OFF
+                      </div>
+                    ) : null}
+
+                    {/* Dynamic Low Stock indicator */}
+                    {isLowStock && (
+                      <div className="absolute bottom-3 left-3.5 bg-amber-50/95 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                        Only {stock} left
                       </div>
                     )}
                   </div>
@@ -134,16 +147,29 @@ export const VisualShopProducts: React.FC = () => {
                     </h3>
 
                     {/* Price */}
-                    <div className="mt-2 flex items-baseline gap-2">
-                      <span className="text-base font-bold text-charcoal font-serif">
-                        SGD {pricing.activePrice.toFixed(2)}
+                    <div className="mt-2 flex items-baseline gap-2 flex-wrap">
+                      <span
+                        className={`text-base font-bold font-serif ${
+                          pricing.isPromo ? 'text-[#BE3A34]' : 'text-charcoal'
+                        }`}
+                      >
+                        S${pricing.activePrice.toFixed(2)}
                       </span>
                       {pricing.isPromo && (
                         <span className="text-xs text-charcoal-muted line-through">
-                          SGD {pricing.regularPrice.toFixed(2)}
+                          S${pricing.regularPrice.toFixed(2)}
                         </span>
                       )}
                     </div>
+
+                    {pricing.isPromo && pricing.volumeTiers.length > 1 && (
+                      <div className="mt-1 flex items-center gap-1">
+                        <Tag className="w-3 h-3 text-[#BE3A34]" />
+                        <span className="text-[11px] font-semibold text-[#BE3A34]">
+                          Buy More, Save More
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </Link>
 
@@ -160,15 +186,20 @@ export const VisualShopProducts: React.FC = () => {
                   ) : currentQuantity === 0 ? (
                     <button
                       type="button"
+                      disabled={isMaxReached}
                       onClick={(e) => {
                         e.preventDefault();
                         if (!inStock || isMaxReached) return;
                         addToOrder(product, 1);
                       }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold rounded-xl bg-brand-600 hover:bg-brand-700 text-white transition-all shadow-sm hover:shadow active:scale-[0.99]"
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold rounded-xl transition-all shadow-sm ${
+                        isMaxReached
+                          ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'
+                          : 'bg-brand-600 hover:bg-brand-700 text-white hover:shadow active:scale-[0.99]'
+                      }`}
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Add to Order</span>
+                      <span>{isMaxReached ? 'Stock Limit Reached' : 'Add to Order'}</span>
                     </button>
                   ) : (
                     <div className="flex items-center justify-between w-full bg-brand-50 border border-brand-200 rounded-xl p-1 shadow-sm">
@@ -201,7 +232,7 @@ export const VisualShopProducts: React.FC = () => {
                             ? 'bg-gray-200 text-gray-400 cursor-not-allowed opacity-60'
                             : 'bg-brand-600 hover:bg-brand-700 text-white'
                         }`}
-                        title={isMaxReached ? `Only ${stock} available in stock.` : 'Increase quantity'}
+                        title={limitMessage || 'Increase quantity'}
                         aria-label="Increase quantity"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -209,7 +240,7 @@ export const VisualShopProducts: React.FC = () => {
                     </div>
                   )}
 
-                  {limitMessage && currentQuantity > 0 && (
+                  {limitMessage && (currentQuantity > 0 || isMaxReached) && inStock && (
                     <div className="mt-2 text-center">
                       <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200/80 inline-block shadow-xs">
                         {limitMessage}
@@ -228,7 +259,7 @@ export const VisualShopProducts: React.FC = () => {
             to="/products"
             className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-brand-600 hover:text-brand-700 underline underline-offset-4"
           >
-            <span>Explore All 10 Products</span>
+            <span>Explore All Products</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>

@@ -1,4 +1,6 @@
 import { verifyAdminSession, getSupabaseAdmin } from "./_auth.js";
+import { getLiveAuthoritativeInventory, toStockQuantityMap } from "./_inventory.js";
+import { expandItemsToComponentUnits, PRODUCT_PRICING_TABLE } from "../shared/pricingEngine.js";
 
 const CANONICAL_STATUS_MAP = {
   "pending_confirmation": "pending_confirmation",
@@ -31,6 +33,31 @@ function toCanonicalStatus(status) {
 
 function isUuid(val) {
   return typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
+}
+
+/**
+ * Expands a database order's items (including special bundles via pricing snapshot or catalog)
+ * into physical component quantities { [productId]: totalUnits }.
+ */
+function getOrderComponentQuantities(orderRow) {
+  const items = Array.isArray(orderRow?.order_items) ? orderRow.order_items : [];
+  const snapshotLines = Array.isArray(orderRow?.pricing?.lineItems) ? orderRow.pricing.lineItems : [];
+
+  const enriched = items.map((item) => {
+    const snap = snapshotLines.find((l) => l.productId === item.product_id);
+    return {
+      productId: item.product_id,
+      quantity: item.quantity,
+      components: Array.isArray(snap?.components)
+        ? snap.components.map((c) => ({
+            productId: c.productId,
+            quantity: c.quantityPerBundle || c.quantity || 1
+          }))
+        : undefined
+    };
+  });
+
+  return expandItemsToComponentUnits(enriched);
 }
 
 export default async function handler(req, res) {
@@ -137,7 +164,9 @@ export default async function handler(req, res) {
         const refList = targetIds.filter(x => !isUuid(x));
 
         // Fetch targeted orders to check inventory deduction status and retrieve exact UUIDs & references
-        let fetchQuery = supabaseAdmin.from("orders").select("id, order_reference, customer_name, inventory_deducted, inventory_restored, order_items (*)");
+        let fetchQuery = supabaseAdmin
+          .from("orders")
+          .select("id, order_reference, customer_name, pricing, inventory_deducted, inventory_restored, order_items (*)");
         if (uuidList.length > 0 && refList.length > 0) {
           fetchQuery = fetchQuery.or(`id.in.(${uuidList.join(",")}),order_reference.in.(${refList.join(",")})`);
         } else if (uuidList.length > 0) {
@@ -152,21 +181,30 @@ export default async function handler(req, res) {
         const allOrderUuids = (matchedOrders || []).map(o => o.id);
         const allOrderRefs = (matchedOrders || []).map(o => o.order_reference);
 
-        // Safely restore stock if inventory was deducted and restoration is requested
+        // Safely restore component stock if inventory was deducted and restoration is requested
         let restoredCount = 0;
         if (restoreInventory !== false && matchedOrders && matchedOrders.length > 0) {
+          const { inventory } = await getLiveAuthoritativeInventory(supabaseAdmin);
+          const runningStock = toStockQuantityMap(inventory);
+
           for (const ord of matchedOrders) {
-            if (ord.inventory_deducted && !ord.inventory_restored && Array.isArray(ord.order_items)) {
-              for (const item of ord.order_items) {
+            if (ord.inventory_deducted && !ord.inventory_restored) {
+              const componentUnits = getOrderComponentQuantities(ord);
+              for (const [compId, qty] of Object.entries(componentUnits)) {
+                if (qty <= 0) continue;
+                const stockBefore = runningStock[compId] ?? 0;
+                const stockAfter = stockBefore + qty;
+                runningStock[compId] = stockAfter;
+                const meta = PRODUCT_PRICING_TABLE[compId];
                 try {
                   await supabaseAdmin.from("inventory_movements").insert({
-                    product_id: item.product_id,
-                    product_name: item.product_name,
-                    sku: item.product_id,
+                    product_id: compId,
+                    product_name: meta?.name || compId,
+                    sku: compId,
                     movement_type: "Cancellation Restock",
-                    quantity_change: item.quantity,
-                    stock_before: 0,
-                    stock_after: item.quantity,
+                    quantity_change: qty,
+                    stock_before: stockBefore,
+                    stock_after: stockAfter,
                     order_id: ord.id,
                     order_reference: ord.order_reference,
                     reason: `Restocked before deleting order ${ord.order_reference}`,
@@ -220,7 +258,7 @@ export default async function handler(req, res) {
         });
       }
 
-      // --- ACTION: UPDATE STATUS ---
+      // --- ACTION: UPDATE STATUS (With Server-Side Stock Validation & Atomic Component Deduction) ---
       if (action === "update_status") {
         const targetId = (id || orderReference || "").trim();
         if (!targetId) {
@@ -228,22 +266,194 @@ export default async function handler(req, res) {
         }
 
         const canonicalStatus = toCanonicalStatus(status);
-        const payload = {
-          status: canonicalStatus,
-          ...(updates || {})
-        };
 
-        // Ensure update overrides any status field in updates with canonical
-        payload.status = canonicalStatus;
-
-        let updateQuery = supabaseAdmin.from("orders").update(payload);
+        // Fetch authoritative order row including order_items and pricing snapshot
+        let orderQuery = supabaseAdmin
+          .from("orders")
+          .select("*, order_items (*)");
         if (isUuid(targetId)) {
-          updateQuery = updateQuery.eq("id", targetId);
+          orderQuery = orderQuery.eq("id", targetId);
         } else {
-          updateQuery = updateQuery.eq("order_reference", targetId);
+          orderQuery = orderQuery.eq("order_reference", targetId);
         }
 
-        const { error: updateErr } = await updateQuery;
+        const { data: existingOrder, error: fetchOrderErr } = await orderQuery.maybeSingle();
+        if (fetchOrderErr) throw fetchOrderErr;
+        if (!existingOrder) {
+          return res.status(404).json({ success: false, error: "Order not found" });
+        }
+
+        const componentUnits = getOrderComponentQuantities(existingOrder);
+        const nowIso = new Date().toISOString();
+
+        const payload = {
+          ...(updates || {}),
+          status: canonicalStatus
+        };
+
+        // 1. Revalidate stock on Confirmation (no deduction yet)
+        if (canonicalStatus === "confirmed" && !existingOrder.inventory_deducted) {
+          const { inventory } = await getLiveAuthoritativeInventory(supabaseAdmin);
+          const stockMap = toStockQuantityMap(inventory);
+          const shortages = [];
+          for (const [compId, reqQty] of Object.entries(componentUnits)) {
+            const avail = stockMap[compId] ?? 0;
+            if (reqQty > avail) {
+              const name = PRODUCT_PRICING_TABLE[compId]?.shortName || compId;
+              shortages.push(`${name}: needs ${reqQty}, only ${avail} in stock`);
+            }
+          }
+          if (shortages.length > 0) {
+            return res.status(409).json({
+              success: false,
+              code: "INSUFFICIENT_STOCK",
+              error: `Cannot confirm order — insufficient stock (${shortages.join("; ")})`
+            });
+          }
+        }
+
+        // 2. Atomic stock validation & component deduction on Paid transition (once only)
+        if (canonicalStatus === "paid" && !existingOrder.inventory_deducted) {
+          const { inventory } = await getLiveAuthoritativeInventory(supabaseAdmin);
+          const stockMap = toStockQuantityMap(inventory);
+          const shortages = [];
+
+          for (const [compId, reqQty] of Object.entries(componentUnits)) {
+            const avail = stockMap[compId] ?? 0;
+            if (reqQty > avail) {
+              const name = PRODUCT_PRICING_TABLE[compId]?.shortName || compId;
+              shortages.push(`${name}: needs ${reqQty}, only ${avail} in stock`);
+            }
+          }
+
+          if (shortages.length > 0) {
+            return res.status(409).json({
+              success: false,
+              code: "INSUFFICIENT_STOCK",
+              error: `Cannot mark Paid — insufficient component stock (${shortages.join("; ")})`
+            });
+          }
+
+          // Atomically claim the deduction flag before writing movements to prevent double-deduction
+          payload.inventory_deducted = true;
+          payload.inventory_deducted_at = nowIso;
+
+          const { data: claimedRows, error: claimErr } = await supabaseAdmin
+            .from("orders")
+            .update(payload)
+            .eq("id", existingOrder.id)
+            .eq("inventory_deducted", false)
+            .select("id");
+
+          if (claimErr) throw claimErr;
+
+          if (Array.isArray(claimedRows) && claimedRows.length > 0) {
+            const movementRows = Object.entries(componentUnits)
+              .filter(([, qty]) => qty > 0)
+              .map(([compId, qty]) => {
+                const stockBefore = stockMap[compId] ?? 0;
+                const stockAfter = Math.max(0, stockBefore - qty);
+                const meta = PRODUCT_PRICING_TABLE[compId];
+                return {
+                  product_id: compId,
+                  product_name: meta?.name || compId,
+                  sku: compId,
+                  movement_type: "Sale",
+                  quantity_change: -qty,
+                  stock_before: stockBefore,
+                  stock_after: stockAfter,
+                  order_id: existingOrder.id,
+                  order_reference: existingOrder.order_reference,
+                  reason: `Sale from Order ${existingOrder.order_reference}`,
+                  internal_note: `Customer: ${existingOrder.customer_name} (${(existingOrder.payment_method || "").toUpperCase()})`,
+                  admin_user: authResult.user?.name || "VETANIC Admin"
+                };
+              });
+
+            if (movementRows.length > 0) {
+              const { error: mvtErr } = await supabaseAdmin.from("inventory_movements").insert(movementRows);
+              if (mvtErr) {
+                console.error("Failed to insert Paid stock deduction movements:", mvtErr);
+              }
+            }
+          }
+
+          return res.status(200).json({
+            success: true,
+            status: canonicalStatus,
+            inventoryDeducted: true,
+            inventoryDeductedAt: nowIso
+          });
+        }
+
+        // 3. Atomic component restoration when cancelling a previously Paid/deducted order (once only)
+        if (canonicalStatus === "cancelled" && existingOrder.inventory_deducted && !existingOrder.inventory_restored) {
+          const { inventory } = await getLiveAuthoritativeInventory(supabaseAdmin);
+          const stockMap = toStockQuantityMap(inventory);
+
+          payload.inventory_restored = true;
+          payload.inventory_restored_at = nowIso;
+
+          const { data: claimedRows, error: claimErr } = await supabaseAdmin
+            .from("orders")
+            .update(payload)
+            .eq("id", existingOrder.id)
+            .eq("inventory_restored", false)
+            .select("id");
+
+          if (claimErr) throw claimErr;
+
+          if (Array.isArray(claimedRows) && claimedRows.length > 0) {
+            const movementRows = Object.entries(componentUnits)
+              .filter(([, qty]) => qty > 0)
+              .map(([compId, qty]) => {
+                const stockBefore = stockMap[compId] ?? 0;
+                const stockAfter = stockBefore + qty;
+                const meta = PRODUCT_PRICING_TABLE[compId];
+                return {
+                  product_id: compId,
+                  product_name: meta?.name || compId,
+                  sku: compId,
+                  movement_type: "Cancellation Restock",
+                  quantity_change: qty,
+                  stock_before: stockBefore,
+                  stock_after: stockAfter,
+                  order_id: existingOrder.id,
+                  order_reference: existingOrder.order_reference,
+                  reason: `Restocked from cancelled order ${existingOrder.order_reference}`,
+                  internal_note: `Order ${existingOrder.order_reference} cancelled by admin`,
+                  admin_user: authResult.user?.name || "VETANIC Admin"
+                };
+              });
+
+            if (movementRows.length > 0) {
+              const { error: mvtErr } = await supabaseAdmin.from("inventory_movements").insert(movementRows);
+              if (mvtErr) {
+                console.error("Failed to insert Cancellation stock restoration movements:", mvtErr);
+              }
+            }
+          }
+
+          return res.status(200).json({
+            success: true,
+            status: canonicalStatus,
+            inventoryRestored: true,
+            inventoryRestoredAt: nowIso
+          });
+        }
+
+        // 4. Standard status transition (no additional stock deduction or restoration)
+        // Strip inventory_deducted / inventory_restored overrides from client payload so only server controls them
+        delete payload.inventory_deducted;
+        delete payload.inventory_deducted_at;
+        delete payload.inventory_restored;
+        delete payload.inventory_restored_at;
+
+        const { error: updateErr } = await supabaseAdmin
+          .from("orders")
+          .update(payload)
+          .eq("id", existingOrder.id);
+
         if (updateErr) throw updateErr;
 
         return res.status(200).json({

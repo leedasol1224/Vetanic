@@ -42,6 +42,14 @@ export interface ProductDetails {
   recommendedUsage?: string;
 }
 
+export interface BundleComponentInfo {
+  productId: string;
+  productName: string;
+  fullName: string;
+  quantity: number;
+  imageUrl: string;
+}
+
 export interface Product {
   id: string;
   sku: string;
@@ -52,7 +60,7 @@ export interface Product {
   category: ProductCategory;
   categoryName: string;
   collection: MerchandisingCollection;
-  collectionName: 'Everyday Care' | 'Wellness Support' | 'Treats' | 'Vitality Support';
+  collectionName: 'Everyday Care' | 'Wellness Support' | 'Treats' | 'Vitality Support' | 'Special Bundle';
   salesChannel?: 'consumer' | 'veterinary_only';
   shortDescription: string;
   packageSize: string;
@@ -64,6 +72,9 @@ export interface Product {
   regularPrice: number;
   launchPrice: number;
   bundleOfferText?: string;
+  isBundle?: boolean;
+  bundleCode?: string;
+  bundleComponents?: BundleComponentInfo[];
   initialStock?: number;
   lowStockThreshold?: number;
   trackInventory?: boolean;

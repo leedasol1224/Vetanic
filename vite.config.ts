@@ -37,6 +37,8 @@ export default defineConfig(({ mode }) => {
                 handlerModule = await import('./api/onemap-search.js');
               } else if (urlPath === '/api/inventory') {
                 handlerModule = await import('./api/inventory.js');
+              } else if (urlPath === '/api/submit-order') {
+                handlerModule = await import('./api/submit-order.js');
               }
 
               if (handlerModule && handlerModule.default) {

@@ -5,7 +5,7 @@ import { ContactEnquiry } from '../types/enquiry';
 import { AdminNotification } from '../types/notification';
 import { CommunicationLog } from '../types/communication';
 import { saveLocalOrder, saveLocalEnquiry, getOrders, saveOrdersToStorage } from './storage';
-import { deductOrderStockOnPayment, restoreOrderStockOnCancellation } from './inventory';
+import { syncInventoryWithSupabase } from './inventory';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -115,9 +115,8 @@ export function mapDbRowToOrderRecord(row: DbOrderRow): OrderRecord {
 }
 
 /**
- * Submit an order with atomic insertion into Supabase (Customer Storefront).
- * If Supabase is configured and insertion fails, an error is thrown to prevent
- * presenting a fake success screen to the customer.
+ * Submit an order with authoritative server-side inventory & pricing validation
+ * and atomic insertion into Supabase (Customer Storefront).
  */
 export async function submitOrderRequest(orderData: OrderSubmission): Promise<OrderRecord> {
   const totalCount = orderData.items.reduce((sum, item) => sum + item.quantity, 0);
@@ -127,7 +126,79 @@ export async function submitOrderRequest(orderData: OrderSubmission): Promise<Or
     orderData.acknowledgements?.wellnessSupplementAcknowledged
   );
 
-  if (isSupabaseConfigured && supabase) {
+  // 1. Primary path: Authoritative server-side endpoint (/api/submit-order)
+  // Validates shared component stock, recalculates exact integer-cents pricing, and invokes submit_customer_order RPC.
+  let shouldFallbackToDirectRpc = false;
+  try {
+    const apiRes = await fetch('/api/submit-order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: orderData.customer,
+        delivery: orderData.delivery,
+        paymentPreference: orderData.paymentPreference,
+        referralSource: orderData.referralSource,
+        otherReferralSource: orderData.otherReferralSource,
+        items: orderData.items,
+        acknowledgements: orderData.acknowledgements,
+        clientEstimatedTotal: orderData.pricing?.estimatedTotal
+      })
+    });
+
+    const apiJson = await apiRes.json().catch(() => null);
+
+    if (apiRes.ok && apiJson?.success && apiJson?.order) {
+      const createdRecord: OrderRecord = {
+        ...orderData,
+        id: apiJson.order.id,
+        orderReference: apiJson.order.orderReference,
+        createdAt: apiJson.order.createdAt || new Date().toISOString(),
+        status: 'Pending Confirmation',
+        totalItemCount: apiJson.order.totalItemCount || totalCount,
+        items: apiJson.order.items || orderData.items,
+        pricing: apiJson.order.pricing || orderData.pricing,
+        internalNotes: '',
+        inventoryDeducted: false,
+        inventoryRestored: false
+      };
+
+      try {
+        const localOrders = getOrders();
+        localOrders.unshift(createdRecord);
+        saveOrdersToStorage(localOrders);
+      } catch {
+        // Non-critical
+      }
+
+      return createdRecord;
+    }
+
+    // Business validation errors (400 / 409) must NOT fall back — surface cleanly to customer
+    if (apiRes.status === 400 || apiRes.status === 409) {
+      const bizErr: any = new Error(apiJson?.error || 'Please review your order details and try again.');
+      bizErr.code = apiJson?.code || 'VALIDATION_ERROR';
+      bizErr.recalculatedPricing = apiJson?.recalculatedPricing;
+      bizErr.errors = apiJson?.errors;
+      throw bizErr;
+    }
+
+    // 404 (e.g., static preview without API routes) or server config fallback
+    if (apiRes.status === 404 || apiJson?.code === 'SUPABASE_NOT_CONFIGURED') {
+      shouldFallbackToDirectRpc = true;
+    } else {
+      const srvErr: any = new Error(apiJson?.error || `Order submission failed (HTTP ${apiRes.status})`);
+      srvErr.code = apiJson?.code || `HTTP_${apiRes.status}`;
+      throw srvErr;
+    }
+  } catch (apiEx: any) {
+    if (apiEx?.code === 'INSUFFICIENT_STOCK' || apiEx?.code === 'PRICE_CHANGED' || apiEx?.code === 'VALIDATION_ERROR' || apiEx?.code === 'EMPTY_ITEMS' || apiEx?.code === 'ACKNOWLEDGEMENT_REQUIRED') {
+      throw apiEx;
+    }
+    shouldFallbackToDirectRpc = true;
+  }
+
+  // 2. Fallback path: Direct Supabase RPC (when serverless /api route is unavailable)
+  if (shouldFallbackToDirectRpc && isSupabaseConfigured && supabase) {
     try {
       const { data: rpcData, error: rpcError } = await supabase.rpc('submit_customer_order', {
         p_customer: {
@@ -170,7 +241,6 @@ export async function submitOrderRequest(orderData: OrderSubmission): Promise<Or
           inventoryRestored: false
         };
 
-        // Cache locally for resilient browsing
         try {
           const localOrders = getOrders();
           localOrders.unshift(createdRecord);
@@ -263,6 +333,8 @@ export async function fetchOrderByIdFromDb(idOrRef: string): Promise<OrderRecord
 
 /**
  * Update order status via secure Serverless Admin API.
+ * Server atomically validates stock on Confirmed & Paid, deducts component stock once on Paid,
+ * and restores component stock once when a Paid order is Cancelled.
  */
 export async function updateOrderStatusInDb(idOrRef: string, newStatus: OrderStatus | string): Promise<boolean> {
   const order = await fetchOrderByIdFromDb(idOrRef);
@@ -270,28 +342,6 @@ export async function updateOrderStatusInDb(idOrRef: string, newStatus: OrderSta
 
   const canonicalStatus = toCanonicalStatus(newStatus);
   const displayStatus = toDisplayStatus(newStatus);
-
-  const updates: Record<string, unknown> = {
-    status: canonicalStatus
-  };
-
-  // Stock deduction tracking: entering 'paid' deducts stock only once
-  if (canonicalStatus === 'paid' && !order.inventoryDeducted) {
-    deductOrderStockOnPayment(order);
-    updates.inventory_deducted = true;
-    updates.inventory_deducted_at = new Date().toISOString();
-    order.inventoryDeducted = true;
-    order.inventoryDeductedAt = updates.inventory_deducted_at as string;
-  }
-
-  // Stock restoration tracking: cancelling a deducted order restores stock only once
-  if (canonicalStatus === 'cancelled' && order.inventoryDeducted && !order.inventoryRestored) {
-    restoreOrderStockOnCancellation(order);
-    updates.inventory_restored = true;
-    updates.inventory_restored_at = new Date().toISOString();
-    order.inventoryRestored = true;
-    order.inventoryRestoredAt = updates.inventory_restored_at as string;
-  }
 
   const res = await fetch('/api/admin-orders', {
     method: 'POST',
@@ -303,8 +353,7 @@ export async function updateOrderStatusInDb(idOrRef: string, newStatus: OrderSta
       action: 'update_status',
       id: order.id,
       orderReference: order.orderReference,
-      status: canonicalStatus,
-      updates
+      status: canonicalStatus
     })
   });
 
@@ -318,25 +367,28 @@ export async function updateOrderStatusInDb(idOrRef: string, newStatus: OrderSta
     throw new Error(json.error || 'Failed to update order status');
   }
 
-  // Confirmed database write -> update local cache
+  // Confirmed database write -> update local cache & resync authoritative inventory
   try {
     const orders = getOrders();
     const idx = orders.findIndex((o) => o.id === order.id || o.orderReference === order.orderReference);
     if (idx > -1) {
       orders[idx].status = displayStatus;
-      if (updates.inventory_deducted !== undefined) {
-        orders[idx].inventoryDeducted = updates.inventory_deducted as boolean;
-        orders[idx].inventoryDeductedAt = updates.inventory_deducted_at as string;
+      if (json.inventoryDeducted !== undefined) {
+        orders[idx].inventoryDeducted = Boolean(json.inventoryDeducted);
+        orders[idx].inventoryDeductedAt = json.inventoryDeductedAt;
       }
-      if (updates.inventory_restored !== undefined) {
-        orders[idx].inventoryRestored = updates.inventory_restored as boolean;
-        orders[idx].inventoryRestoredAt = updates.inventory_restored_at as string;
+      if (json.inventoryRestored !== undefined) {
+        orders[idx].inventoryRestored = Boolean(json.inventoryRestored);
+        orders[idx].inventoryRestoredAt = json.inventoryRestoredAt;
       }
       saveOrdersToStorage(orders);
     }
   } catch (e) {
     console.error('Failed to update status in local cache', e);
   }
+
+  // Pull updated stock ledger into frontend cache immediately
+  syncInventoryWithSupabase().catch(() => {});
 
   return true;
 }

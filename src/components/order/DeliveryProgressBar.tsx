@@ -22,10 +22,12 @@ export const DeliveryProgressBar: React.FC = () => {
             <Truck className="w-4 h-4 text-brand-600" />
             <span>
               {isFreeDeliveryUnlocked ? (
-                <span className="text-brand-600 font-bold">You've unlocked FREE Standard Delivery! (S$70+)</span>
+                <span className="text-brand-600 font-bold">
+                  You've unlocked FREE Standard Delivery! (S$100+)
+                </span>
               ) : (
                 <span>
-                  Add <strong className="text-charcoal font-bold">SGD {freeDeliveryThresholdDelta.toFixed(2)}</strong> more to enjoy FREE Standard Delivery (S$70+).
+                  Add <strong className="text-charcoal font-bold">S${freeDeliveryThresholdDelta.toFixed(2)}</strong> more to enjoy FREE Standard Delivery on orders S$100+.
                 </span>
               )}
             </span>
@@ -47,7 +49,7 @@ export const DeliveryProgressBar: React.FC = () => {
         </div>
       </div>
 
-      {/* Mix & Match Upsell Alerts */}
+      {/* Volume Offer Upsell Alerts */}
       {upsellMessages.length > 0 && (
         <div className="pt-2 border-t border-[#DED7CE]/60 space-y-2">
           {upsellMessages.map((msg, idx) => (

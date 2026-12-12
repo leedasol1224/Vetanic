@@ -1,8 +1,8 @@
 import React from 'react';
-import { Minus, Plus, Trash2 } from 'lucide-react';
+import { Minus, Plus, Trash2, Gift } from 'lucide-react';
 import { OrderItem } from '../../types/order';
 import { PetBadge } from '../common/Badge';
-import { getProductPricing } from '../../lib/pricing';
+import { getProductPricing, getCartLineTotal, getSpecialBundleById } from '../../lib/pricing';
 import { useOrder } from '../../context/OrderContext';
 
 interface OrderItemRowProps {
@@ -16,45 +16,91 @@ export const OrderItemRow: React.FC<OrderItemRowProps> = ({
   onUpdateQuantity,
   onRemove,
 }) => {
-  const { getProductStock } = useOrder();
+  const { isMaxStockReached, getStockLimitMessage } = useOrder();
   const { product, quantity } = item;
   const pricing = getProductPricing(product);
-  const lineTotal = (pricing.activePrice * quantity).toFixed(2);
-  const stock = getProductStock(product.id);
-  const isMaxReached = quantity >= stock;
+  const lineCalc = getCartLineTotal(product, quantity);
+  const isMaxReached = isMaxStockReached(product.id);
+  const limitMessage = getStockLimitMessage(product.id);
+  const bundleDef = getSpecialBundleById(product.id);
 
   return (
     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 bg-white rounded-2xl border border-[#DED7CE] shadow-sm">
       {/* Product Image & Meta */}
       <div className="flex items-center gap-3.5 flex-1 min-w-0">
-        <img
-          src={product.imageUrl}
-          alt={product.name}
-          className="w-16 h-16 rounded-xl object-contain p-1 border border-[#DED7CE] bg-white flex-shrink-0"
-        />
+        {bundleDef ? (
+          <div className="w-16 h-16 rounded-xl p-1 border border-[#DED7CE] bg-[#FAF7F2] flex items-center justify-center gap-0.5 flex-shrink-0">
+            {bundleDef.components.map((c) => (
+              <img
+                key={c.productId}
+                src={c.imageUrl}
+                alt={c.productName}
+                className="w-7 h-12 object-contain"
+              />
+            ))}
+          </div>
+        ) : (
+          <img
+            src={product.imageUrl}
+            alt={product.name}
+            className="w-16 h-16 rounded-xl object-contain p-1 border border-[#DED7CE] bg-white flex-shrink-0"
+          />
+        )}
+
         <div className="min-w-0">
-          <div className="flex items-center gap-2 mb-0.5">
+          <div className="flex items-center gap-2 mb-0.5 flex-wrap">
             <PetBadge type={product.petType} size="sm" />
-            <span className="text-[11px] text-charcoal-muted font-medium">
-              {product.packageSize}
-            </span>
+            {bundleDef ? (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#BE3A34] bg-[#BE3A34]/10 px-2 py-0.5 rounded-full">
+                <Gift className="w-3 h-3" />
+                <span>Year-End Bundle</span>
+              </span>
+            ) : (
+              <span className="text-[11px] text-charcoal-muted font-medium">
+                {product.packageSize}
+              </span>
+            )}
           </div>
           <h4 className="text-sm font-bold text-charcoal truncate">
             {product.name}
           </h4>
-          <div className="flex items-baseline gap-1.5 mt-0.5">
-            <span className="text-xs font-bold text-charcoal">
-              SGD {pricing.activePrice.toFixed(2)}
+
+          {bundleDef && (
+            <div className="text-[11px] text-charcoal-muted mt-0.5 space-y-0.5">
+              {bundleDef.components.map((c) => (
+                <div key={c.productId}>
+                  - {c.productName} × {c.quantity * quantity}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
+            <span className={`text-xs font-bold ${pricing.isPromo ? 'text-[#BE3A34]' : 'text-charcoal'}`}>
+              S${pricing.activePrice.toFixed(2)}
             </span>
             {pricing.isPromo && (
-              <span className="text-[10px] text-charcoal-muted line-through">
-                SGD {pricing.regularPrice.toFixed(2)}
+              <>
+                <span className="text-[10px] text-charcoal-muted line-through">
+                  S${pricing.regularPrice.toFixed(2)}
+                </span>
+                {pricing.discountPercent > 0 && (
+                  <span className="text-[10px] font-bold text-[#BE3A34]">
+                    ({pricing.discountPercent}% OFF)
+                  </span>
+                )}
+              </>
+            )}
+            {lineCalc.hasVolumeDiscount && (
+              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                Buy More, Save More applied
               </span>
             )}
           </div>
-          {isMaxReached && (
+
+          {isMaxReached && limitMessage && (
             <p className="text-[11px] text-amber-700 font-semibold mt-1">
-              Only {stock} available in stock.
+              {limitMessage}
             </p>
           )}
         </div>
@@ -86,13 +132,19 @@ export const OrderItemRow: React.FC<OrderItemRowProps> = ({
           </button>
         </div>
 
-        <div className="text-right min-w-[4.5rem]">
+        <div className="text-right min-w-[5.5rem]">
           <div className="text-xs font-bold text-charcoal">
-            SGD {lineTotal}
+            S${lineCalc.lineTotal.toFixed(2)}
           </div>
-          <div className="text-[10px] text-charcoal-muted">
-            ({quantity} × ${pricing.activePrice.toFixed(2)})
-          </div>
+          {lineCalc.lineSavings > 0 ? (
+            <div className="text-[10px] text-charcoal-muted line-through">
+              S${lineCalc.lineRegularTotal.toFixed(2)}
+            </div>
+          ) : (
+            <div className="text-[10px] text-charcoal-muted">
+              ({quantity} × S${pricing.activePrice.toFixed(2)})
+            </div>
+          )}
         </div>
 
         <button

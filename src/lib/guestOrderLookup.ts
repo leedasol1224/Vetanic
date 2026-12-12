@@ -1,4 +1,4 @@
-import { OrderRecord } from '../types/order';
+import { OrderRecord, OrderPricingSnapshot } from '../types/order';
 import { getOrders } from './storage';
 import { mapToCustomerStatus, CustomerStatusInfo } from './orderStatus';
 import { supabase, isSupabaseConfigured } from './supabase';
@@ -20,13 +20,7 @@ export interface CustomerOrderView {
     quantity: number;
     unitPrice: number;
   }>;
-  pricing?: {
-    subtotal: number;
-    bundleDiscount: number;
-    productTotal: number;
-    deliveryFee: number;
-    estimatedTotal: number;
-  };
+  pricing?: OrderPricingSnapshot;
   statusInfo: CustomerStatusInfo;
 }
 

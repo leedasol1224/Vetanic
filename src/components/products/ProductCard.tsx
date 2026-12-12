@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Minus } from 'lucide-react';
+import { Plus, Minus, Tag } from 'lucide-react';
 import { Product } from '../../types/product';
 import { PetBadge } from '../common/Badge';
 import { useOrder } from '../../context/OrderContext';
@@ -11,13 +11,13 @@ interface ProductCardProps {
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
-  const { 
-    addToOrder, 
-    updateQuantity, 
-    getItemQuantity, 
-    getProductStock, 
-    isMaxStockReached, 
-    getStockLimitMessage 
+  const {
+    addToOrder,
+    updateQuantity,
+    getItemQuantity,
+    getProductStock,
+    isMaxStockReached,
+    getStockLimitMessage,
   } = useOrder();
 
   const stock = getProductStock(product.id);
@@ -26,6 +26,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const pricing = getProductPricing(product);
   const isMaxReached = isMaxStockReached(product.id);
   const limitMessage = getStockLimitMessage(product.id);
+  const isLowStock = inStock && stock <= 6;
 
   const isVeterinaryOnly = product.salesChannel === 'veterinary_only';
 
@@ -39,7 +40,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const handleIncrement = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!inStock || isVeterinaryOnly || currentQuantity >= stock) return;
+    if (!inStock || isVeterinaryOnly || isMaxReached) return;
     updateQuantity(product.id, currentQuantity + 1);
   };
 
@@ -52,10 +53,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   return (
     <div className="group relative flex flex-col bg-white rounded-3xl overflow-hidden border border-[#DED7CE] hover:border-brand-300 shadow-card hover:shadow-soft-lg transition-all duration-300">
       {/* Clickable Card Link to Individual Product Page */}
-      <Link
-        to={`/products/${product.id}`}
-        className="flex flex-col flex-1"
-      >
+      <Link to={`/products/${product.id}`} className="flex flex-col flex-1">
         {/* Product Image Stage */}
         <div className="relative aspect-square w-full overflow-hidden bg-white p-6 flex items-center justify-center border-b border-[#DED7CE]/60">
           <img
@@ -70,20 +68,38 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             <PetBadge type={product.petType} size="sm" />
           </div>
 
-          {/* Veterinary Only Badge, Sold Out Badge, or In-Order Pill */}
-          {isVeterinaryOnly ? (
-            <div className="absolute top-3.5 right-3.5 bg-[#BE3A34] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm flex items-center gap-1">
-              <span>Veterinary Clinics Only</span>
+          {/* Right Status Badges: Sold Out, Discount %, In Order */}
+          <div className="absolute top-3.5 right-3.5 flex flex-col items-end gap-1.5">
+            {isVeterinaryOnly ? (
+              <div className="bg-[#BE3A34] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
+                Veterinary Clinics Only
+              </div>
+            ) : !inStock ? (
+              <div className="bg-charcoal/85 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
+                Sold Out
+              </div>
+            ) : (
+              <>
+                {pricing.isPromo && pricing.discountPercent > 0 && (
+                  <div className="bg-[#BE3A34] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
+                    {pricing.discountPercent}% OFF
+                  </div>
+                )}
+                {currentQuantity > 0 && (
+                  <div className="bg-[#222222] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">
+                    {currentQuantity} in Order
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Dynamic Low-Stock Badge (never hard-coded; calculated from live stock) */}
+          {isLowStock && !isVeterinaryOnly && (
+            <div className="absolute bottom-3 left-3.5 bg-amber-50/95 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
+              Only {stock} left
             </div>
-          ) : !inStock ? (
-            <div className="absolute top-3.5 right-3.5 bg-charcoal/80 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
-              Sold Out
-            </div>
-          ) : currentQuantity > 0 ? (
-            <div className="absolute top-3.5 right-3.5 bg-brand-600 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow-sm flex items-center gap-1">
-              <span>{currentQuantity} in Order</span>
-            </div>
-          ) : null}
+          )}
         </div>
 
         {/* Card Body */}
@@ -105,8 +121,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             {product.shortDescription}
           </p>
 
-          {/* Pricing & Subtle Mix & Match tag */}
-          <div className="mt-auto pt-2 border-t border-[#DED7CE]/40">
+          {/* Pricing & Year-End Sale Info */}
+          <div className="mt-auto pt-2 border-t border-[#DED7CE]/40 space-y-1">
             {isVeterinaryOnly ? (
               <div>
                 <span className="text-sm font-bold text-charcoal">
@@ -121,21 +137,31 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             ) : (
               <>
                 <div className="flex items-baseline gap-2 flex-wrap">
-                  <span className="text-base font-bold text-charcoal font-serif">
-                    SGD {pricing.activePrice.toFixed(2)}
+                  <span
+                    className={`text-base font-bold font-serif ${
+                      pricing.isPromo ? 'text-[#BE3A34]' : 'text-charcoal'
+                    }`}
+                  >
+                    S${pricing.activePrice.toFixed(2)}
                   </span>
 
                   {pricing.isPromo && (
-                    <span className="text-xs text-charcoal-muted line-through">
-                      SGD {pricing.regularPrice.toFixed(2)}
-                    </span>
+                    <>
+                      <span className="text-xs text-charcoal-muted line-through">
+                        S${pricing.regularPrice.toFixed(2)}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#BE3A34] bg-[#BE3A34]/10 px-1.5 py-0.5 rounded">
+                        {pricing.discountPercent}% OFF
+                      </span>
+                    </>
                   )}
                 </div>
 
-                {pricing.isPromo && pricing.bundleOfferText && (
-                  <div className="mt-1 flex items-center gap-2">
-                    <span className="text-[11px] text-brand-600 font-medium">
-                      {pricing.bundleOfferText}
+                {pricing.isPromo && pricing.volumeTiers.length > 1 && (
+                  <div className="flex items-center gap-1 pt-0.5">
+                    <Tag className="w-3 h-3 text-[#BE3A34] flex-shrink-0" />
+                    <span className="text-[11px] text-[#BE3A34] font-semibold">
+                      Buy More, Save More
                     </span>
                   </div>
                 )}
@@ -166,11 +192,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         ) : currentQuantity === 0 ? (
           <button
             type="button"
+            disabled={isMaxReached}
             onClick={handleAddInitial}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold rounded-xl bg-brand-600 hover:bg-brand-700 text-white transition-all shadow-sm hover:shadow active:scale-[0.99]"
+            className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold rounded-xl transition-all shadow-sm ${
+              isMaxReached
+                ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'
+                : 'bg-brand-600 hover:bg-brand-700 text-white hover:shadow active:scale-[0.99]'
+            }`}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add to Order</span>
+            <span>{isMaxReached ? 'Stock Limit Reached' : 'Add to Order'}</span>
           </button>
         ) : (
           <div className="flex items-center justify-between w-full bg-brand-50 border border-brand-200 rounded-xl p-1 shadow-sm">
@@ -196,7 +227,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                   ? 'bg-gray-200 text-gray-400 cursor-not-allowed opacity-60'
                   : 'bg-brand-600 hover:bg-brand-700 text-white'
               }`}
-              title={isMaxReached ? `Only ${stock} available in stock.` : 'Increase quantity'}
+              title={limitMessage || 'Increase quantity'}
               aria-label="Increase quantity"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -204,7 +235,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </div>
         )}
 
-        {limitMessage && currentQuantity > 0 && (
+        {limitMessage && (currentQuantity > 0 || isMaxReached) && inStock && (
           <div className="mt-2 text-center">
             <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200/80 inline-block shadow-xs">
               {limitMessage}
