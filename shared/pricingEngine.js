@@ -12,7 +12,7 @@ export const YEAR_END_2026_CAMPAIGN = {
   badgeText: 'Year-End Sale',
   dateRangeLabel: '12–23 DECEMBER 2026',
   shortDateRangeLabel: '12–23 Dec',
-  maxDiscountPercent: 43,
+  maxDiscountPercent: 40,
   startDate: '2026-12-12T00:00:00+08:00',
   endDate: '2026-12-23T23:59:59+08:00',
   /** Exclusive upper bound: 24 Dec 2026 00:00:00 Asia/Singapore */

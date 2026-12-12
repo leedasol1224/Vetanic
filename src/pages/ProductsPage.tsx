@@ -126,7 +126,7 @@ export const ProductsPage: React.FC = () => {
 
           <p className="text-base text-charcoal-muted">
             {saleActive
-              ? 'Up to 43% off individual essentials, Buy More Save More tiers, and limited Year-End bundles.'
+              ? 'Up to 40% off individual essentials, Buy More Save More tiers, and limited Year-End bundles.'
               : 'Find everyday wellness support for your companion.'}
           </p>
 
